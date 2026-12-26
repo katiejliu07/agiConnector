@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { get } from 'node:http';
+import test from 'node:test';
+import { createProviders } from './providers.mjs';
+import { startConnector } from './server.mjs';
+
+test('a fresh installation can connect and chat with each provider independently', async t => {
+  let codexConnected = false;
+  let finishLogin;
+  const mockKey = ['sk', 'ant', 'local_test_key_only'].join('-');
+  const loginUrl = 'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test';
+  const accounts = createProviders({
+    async runCodex(args, options) {
+      if (args.join(' ') === 'login status') return { error: codexConnected ? null : { code: 1 } };
+      if (args.join(' ') === 'login') {
+        options.notice('Open https://other.example/oauth/authorize?state=test&code_challenge=test\n');
+        options.notice('Open ' + loginUrl);
+        return new Promise(resolve => {
+          finishLogin = () => { codexConnected = true; resolve({ error: null }); };
+        });
+      }
+      if (args[0] === 'logout') {
+        codexConnected = false;
+        return { error: null };
+      }
+      assert(args.includes('read-only'));
+      assert(args.includes('shell_tool'));
+      assert(options.input.includes('Hello'));
+      return { error: null, stdout: JSON.stringify({
+        type: 'item.completed', item: { type: 'agent_message', text: 'ChatGPT reply' },
+      }) };
+    },
+    async request(url, options) {
+      assert.equal(url.origin, 'https://api.anthropic.com');
+      assert.equal(options.headers['x-api-key'], mockKey);
+      if (url.pathname === '/v1/models') return Response.json({ data: [{ id: 'claude-sonnet-test' }] });
+      assert.equal(url.pathname, '/v1/messages');
+      assert.deepEqual(JSON.parse(options.body).messages, [
+        { role: 'user', content: 'Hello' },
+        { role: 'assistant', content: 'Hi' },
+        { role: 'user', content: 'Follow up' },
+      ]);
+      return Response.json({ content: [{ type: 'text', text: 'Claude reply' }] });
+    },
+  });
+  const { server, origin, sessionToken } = await startConnector({ port: 0, providers: accounts });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const app = (path, body, headers = {}) => fetch(origin + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      'X-Connector-Session': sessionToken, Origin: origin, 'Content-Type': 'application/json', ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const status = async () => (await app('/api/accounts')).json();
+  const prompt = { provider: 'chatgpt', messages: [{ role: 'user', content: 'Hello' }] };
+
+  assert.match(await (await fetch(origin)).text(), /AGI Connector/);
+  assert.equal((await fetch(origin + '/api/accounts')).status, 401);
+  const rejectedHost = await new Promise((resolve, reject) => {
+    get(origin, { headers: { Host: 'unrelated.example' } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(rejectedHost, 403);
+  assert.equal((await app('/api/connect/chatgpt', {}, { Origin: 'https://unrelated.example' })).status, 403);
+  assert.deepEqual(await status(), { chatgpt: { state: 'disconnected' }, claude: { state: 'disconnected' } });
+  assert.equal((await app('/api/chat', prompt)).status, 409);
+
+  assert.equal((await app('/api/connect/chatgpt', {})).status, 200);
+  assert.deepEqual((await status()).chatgpt, { state: 'connecting', url: loginUrl });
+  finishLogin();
+  assert.equal((await status()).chatgpt.state, 'connected');
+  assert.deepEqual(await (await app('/api/chat', prompt)).json(), { answer: 'ChatGPT reply' });
+  assert.equal((await status()).claude.state, 'disconnected');
+
+  assert.equal((await app('/api/connect/claude', { key: 'incorrect' })).status, 400);
+  assert.equal((await app('/api/connect/claude', { key: mockKey })).status, 200);
+  assert.deepEqual((await status()).claude, { state: 'connected', model: 'claude-sonnet-test' });
+  assert.deepEqual(await (await app('/api/chat', {
+    provider: 'claude',
+    messages: [...prompt.messages, { role: 'assistant', content: 'Hi' }, { role: 'user', content: 'Follow up' }],
+  })).json(), { answer: 'Claude reply' });
+  assert.equal((await app('/api/disconnect/chatgpt', {})).status, 200);
+  assert.equal((await status()).claude.state, 'connected');
+  assert.equal((await app('/api/disconnect/claude', {})).status, 200);
+  assert.equal((await status()).claude.state, 'disconnected');
+});
