@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stateDirectory } from './state.mjs';
 
-const applicationHome = join(homedir(), '.agiconnector');
 const codexAuthStorage = ['-c', 'cli_auth_credentials_store="file"'];
 const claudeOrigin = 'https://api.anthropic.com';
 const modelId = /^claude-[a-z0-9.-]+$/;
@@ -24,17 +24,25 @@ function codexRunner(executable, stateDir) {
 
   return async (args, { input, signal, notice, timeout = 8000 } = {}) => {
     await Promise.all([codexHome, workDir].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
-    return new Promise(resolve => {
-      const child = execFile(executable, [...codexAuthStorage, ...args], {
-        cwd: workDir, env, windowsHide: true, timeout, signal, maxBuffer: 4 * 1024 * 1024,
-      }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
-      if (notice) {
-        child.stdout.on('data', notice);
-        child.stderr.on('data', notice);
-      }
-      child.stdin.on('error', () => {});
-      child.stdin.end(input);
-    });
+    const replyPath = input === undefined ? undefined : join(workDir, 'reply-' + randomUUID() + '.txt');
+    const cliArgs = replyPath ? [...args.slice(0, -1), '--output-last-message', replyPath, args.at(-1)] : args;
+    try {
+      const result = await new Promise(resolve => {
+        const child = execFile(executable, [...codexAuthStorage, ...cliArgs], {
+          cwd: workDir, env, windowsHide: true, timeout, signal, maxBuffer: 4 * 1024 * 1024,
+        }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+        if (notice) {
+          child.stdout.on('data', notice);
+          child.stderr.on('data', notice);
+        }
+        child.stdin.on('error', () => {});
+        child.stdin.end(input);
+      });
+      if (replyPath && !result.error) result.answer = await readFile(replyPath, 'utf8').catch(() => '');
+      return result;
+    } finally {
+      if (replyPath) await rm(replyPath, { force: true });
+    }
   };
 }
 
@@ -72,9 +80,28 @@ function chatPrompt(messages) {
   ].join('\n\n');
 }
 
+function codexFailure({ error, stderr, stdout }) {
+  const detail = (stderr ?? '') + '\n' + (stdout ?? '');
+  if (error?.code === 'ENOENT' || /unknown (?:argument|feature)|unexpected argument|unrecognized (?:option|feature)/i.test(detail)) {
+    return requestError(502, 'Update the official Codex CLI, then restart the backend.');
+  }
+  if (/not logged in|unauthorized|authentication|token refresh/i.test(detail)) {
+    return requestError(409, 'ChatGPT authentication was rejected. Disconnect and sign in again.');
+  }
+  if (/usage limit|rate limit|quota|too many requests/i.test(detail)) {
+    return requestError(429, 'ChatGPT reached a usage or rate limit for this account.');
+  }
+  if (/model.*(?:not supported|not available|access denied)/i.test(detail)) {
+    return requestError(502, 'The selected Codex model is unavailable to this ChatGPT account.');
+  }
+  if (error?.killed) return requestError(504, 'Codex did not finish in time.');
+  return requestError(502, 'Codex did not return a reply. Check the CLI installation and account access.');
+}
+
 export function createProviders({
   request = fetch,
-  runCodex = codexRunner(process.env.AGICONNECTOR_CODEX_BIN || 'codex', applicationHome),
+  state = stateDirectory(),
+  runCodex = codexRunner(process.env.AGICONNECTOR_CODEX_BIN || 'codex', state),
 } = {}) {
   let login;
   let loginError;
@@ -167,14 +194,14 @@ export function createProviders({
         if ((await chatgptStatus()).state !== 'connected') {
           throw requestError(409, 'Connect your ChatGPT account first.');
         }
-        const { error, stdout } = await runCodex([
+        const result = await runCodex([
           '--ask-for-approval', 'never', 'exec', '--sandbox', 'read-only', '--ignore-user-config',
           '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--web-search', 'disabled',
           '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'plugins',
           '--no-subagents', '--json', '-',
         ], { input: chatPrompt(messages), signal, timeout: 180000 });
-        const answer = error ? '' : codexAnswer(stdout);
-        if (!answer?.trim()) throw requestError(502, 'Codex could not reply. Check your connection and usage allowance.');
+        const answer = !result.error && (result.answer?.trim() || codexAnswer(result.stdout));
+        if (!answer || !answer.trim()) throw codexFailure(result);
         return answer;
       }
 

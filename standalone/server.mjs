@@ -1,18 +1,17 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProviders, requestError } from './providers.mjs';
+import { stateDirectory } from './state.mjs';
 
 const host = '127.0.0.1';
-const assetDirectory = new URL('./web/', import.meta.url);
-const assets = {
-  '/': ['index.html', 'text/html'],
-  '/app.js': ['app.js', 'text/javascript'],
-  '/style.css': ['style.css', 'text/css'],
-};
 const providerNames = new Set(['chatgpt', 'claude']);
+const boardSource = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const boardPrefix = '/board/api';
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -53,7 +52,70 @@ function readConversation(body) {
   return { provider, conversation };
 }
 
-export async function startConnector({ port = 4396, providers = createProviders() } = {}) {
+export async function startBoard(state, commandToken = '') {
+  await mkdir(state, { recursive: true, mode: 0o700 });
+  const relayToken = randomBytes(32).toString('base64url');
+  const env = {
+    BOARD_DB: join(state, 'board.sqlite'),
+    BOARD_PORT: '0',
+    BOARD_ORIGINS: 'http://' + host,
+    BOARD_COMMAND_HOST_TOKEN: commandToken,
+    BOARD_LOCAL_RELAY_TOKEN: relayToken,
+  };
+  if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  const child = fork(boardSource, [], { cwd: state, env, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  try {
+    const port = await new Promise((accept, reject) => {
+      const timer = setTimeout(() => reject(Error('Board backend did not start.')), 10000);
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+      child.once('exit', code => { clearTimeout(timer); reject(Error('Board backend stopped with code ' + code)); });
+      child.once('message', message => {
+        clearTimeout(timer);
+        if (Number.isInteger(message?.boardPort) && message.boardPort > 0) accept(message.boardPort);
+        else reject(Error('Board backend returned an invalid port.'));
+      });
+    });
+    return {
+      port, relayToken,
+      async close() {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exited = once(child, 'exit');
+        child.kill();
+        await exited;
+      },
+    };
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}
+
+function forwardBoard(req, res, board, url) {
+  const headers = { ...req.headers, host: host + ':' + board.port, 'x-board-local-relay': board.relayToken };
+  delete headers['x-connector-session'];
+  delete headers.origin;
+  delete headers.connection;
+  const upstream = request({
+    hostname: host, port: board.port, method: req.method,
+    path: url.pathname.slice(boardPrefix.length) + url.search, headers,
+  }, response => {
+    if (res.destroyed) {
+      response.destroy();
+      return;
+    }
+    res.writeHead(response.statusCode, response.headers);
+    response.on('error', () => res.destroy());
+    response.pipe(res);
+  });
+  res.on('close', () => upstream.destroy());
+  upstream.on('error', () => {
+    if (!res.headersSent && !res.destroyed) json(res, 503, { error: 'The local Board backend is unavailable.' });
+    else if (!res.destroyed) res.destroy();
+  });
+  req.pipe(upstream);
+}
+
+export async function startConnector({ port = 4396, providers = createProviders(), board } = {}) {
   const sessionToken = randomBytes(32).toString('base64url');
   const sessionBytes = Buffer.from(sessionToken);
   const busy = new Set();
@@ -72,32 +134,34 @@ export async function startConnector({ port = 4396, providers = createProviders(
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 
     try {
-      if (req.headers.host !== address.host) throw requestError(403, 'Open the local URL printed by the app.');
-      const pathname = new URL(req.url, address).pathname;
-      if (req.method === 'GET' && Object.hasOwn(assets, pathname)) {
-        const [file, mime] = assets[pathname];
-        const data = await readFile(new URL(file, assetDirectory));
-        res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8' });
-        res.end(data);
+      if (req.headers.host !== address.host || (req.headers.origin && req.headers.origin !== address.origin)) {
+        throw requestError(403, 'Use the local backend address.');
+      }
+      const url = new URL(req.url, address);
+      const { pathname } = url;
+      if (req.method === 'GET' && pathname === '/') {
+        json(res, 200, { service: 'AGI Connector Board backend', board: '/board/api', accounts: '/api/accounts' });
         return;
       }
       const supplied = Buffer.from(String(req.headers['x-connector-session'] ?? ''));
       if (supplied.length !== sessionBytes.length || !timingSafeEqual(supplied, sessionBytes)) {
-        throw requestError(401, 'Open the launch URL from your terminal.');
+        throw requestError(401, 'Provide this local backend session token.');
+      }
+      if (pathname.startsWith(boardPrefix + '/')) {
+        if (!board) throw requestError(503, 'The local Board backend is unavailable.');
+        forwardBoard(req, res, board, url);
+        return;
       }
       if (req.method === 'GET' && pathname === '/api/accounts') {
         json(res, 200, await providers.accounts());
         return;
       }
       if (req.method !== 'POST') throw requestError(404, 'Not found.');
-      if (req.headers.origin !== address.origin || req.headers['content-type']?.split(';')[0] !== 'application/json') {
-        throw requestError(403, 'Use this app to send requests.');
+      if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+        throw requestError(415, 'Send a JSON request.');
       }
       const body = await readJson(req);
       if (pathname === '/api/chat') {
@@ -135,14 +199,30 @@ export async function startConnector({ port = 4396, providers = createProviders(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  let board;
+  let connector;
   try {
     const port = Number(process.env.AGICONNECTOR_PORT || 4396);
-    const { origin, sessionToken } = await startConnector({ port });
-    console.log('Open AGI Connector on this computer:\n' + origin + '/#session=' + sessionToken);
+    const state = stateDirectory();
+    board = await startBoard(state, process.env.AGICONNECTOR_COMMAND_TOKEN);
+    connector = await startConnector({ port, board, providers: createProviders({ state }) });
+    const { origin, sessionToken } = connector;
+    await writeFile(join(state, 'endpoint.json'), JSON.stringify({ origin, sessionToken }) + '\n', { mode: 0o600 });
+    console.log('AGI Connector backend listening at ' + origin);
+    console.log('In a second terminal, run npm run ai -- accounts');
+    const stop = () => {
+      connector.server.close();
+      connector.server.closeAllConnections();
+      board.close();
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
   } catch (error) {
+    connector?.server.close();
+    board?.close();
     console.error(error.code === 'EADDRINUSE'
       ? 'AGI Connector is already running on that port. Stop the other instance or set AGICONNECTOR_PORT.'
-      : 'AGI Connector could not start. Check AGICONNECTOR_PORT.');
+      : 'AGI Connector could not start. Check the port, Node version, and local state directory.');
     process.exitCode = 1;
   }
 }

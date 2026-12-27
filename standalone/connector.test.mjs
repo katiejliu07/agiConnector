@@ -1,8 +1,34 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { get } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createProviders } from './providers.mjs';
-import { startConnector } from './server.mjs';
+import { startBoard, startConnector } from './server.mjs';
+
+test('the gateway serves and protects the original Board workspace backend', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agiconnector-board-'));
+  const board = await startBoard(directory);
+  const { server, origin, sessionToken } = await startConnector({ port: 0, board });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await board.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const headers = { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' };
+  const path = origin + '/board/api/workspaces';
+  assert.equal((await fetch(path)).status, 401);
+  assert.equal((await fetch('http://127.0.0.1:' + board.port + '/workspaces')).status, 401);
+  assert.deepEqual(await (await fetch(path, { headers })).json(), { workspaces: [] });
+  const created = await fetch(path + '/local-board/register', {
+    method: 'POST', headers,
+    body: JSON.stringify({ client: 'local-client', board: { name: 'Fresh workspace' } }),
+  });
+  assert.equal(created.status, 201);
+  const { workspaces } = await (await fetch(path, { headers })).json();
+  assert.equal(workspaces[0].name, 'Fresh workspace');
+});
 
 test('a fresh installation can connect and chat with each provider independently', async t => {
   let codexConnected = false;
@@ -25,6 +51,7 @@ test('a fresh installation can connect and chat with each provider independently
       }
       assert(args.includes('read-only'));
       assert(args.includes('shell_tool'));
+      if (options.input.includes('Check limit')) return { error: { code: 1 }, stderr: 'usage limit reached' };
       assert(options.input.includes('Hello'));
       return { error: null, stdout: JSON.stringify({
         type: 'item.completed', item: { type: 'agent_message', text: 'ChatGPT reply' },
@@ -73,6 +100,11 @@ test('a fresh installation can connect and chat with each provider independently
   finishLogin();
   assert.equal((await status()).chatgpt.state, 'connected');
   assert.deepEqual(await (await app('/api/chat', prompt)).json(), { answer: 'ChatGPT reply' });
+  const limited = await app('/api/chat', {
+    provider: 'chatgpt', messages: [{ role: 'user', content: 'Check limit' }],
+  });
+  assert.equal(limited.status, 429);
+  assert.match((await limited.json()).error, /usage or rate limit/);
   assert.equal((await status()).claude.state, 'disconnected');
 
   assert.equal((await app('/api/connect/claude', { key: 'incorrect' })).status, 400);

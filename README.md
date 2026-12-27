@@ -1,39 +1,75 @@
 # AGI Connector
 
-Run your own local chat app with ChatGPT, Claude, or both. Each installation uses connections set up by the person running it.
+This repository packages the Lambda Board workspace and Command backend from AGIFactory, with a local API for connecting your own AI accounts. It starts with a fresh SQLite database and its own provider profile on your computer.
 
-## Start the standalone app
+## Start it locally
 
-1. Install [Node.js 24 or newer](https://nodejs.org/). For ChatGPT, install the [official Codex CLI](https://learn.chatgpt.com/docs/cli) and make sure `codex --version` works. On Windows, use the official standalone installation with `codex.exe` on your PATH, or point `AGICONNECTOR_CODEX_BIN` to that executable.
-2. From this repository, start the app.
-
-   ```sh
-   npm start
-   ```
-
-3. Open the full launch URL printed in your terminal, including its session fragment, in a browser on the same computer.
-4. Select **Connect ChatGPT** and complete the browser sign-in opened by Codex. For Claude, create your own [Claude Console API key](https://platform.claude.com/settings/keys), paste it into **Accounts**, and select **Connect**. Claude uses API billing for that key.
-5. Choose a connected provider and send a message. Each provider has its own conversation, and **New chat** clears its conversation in the current tab.
-
-The app listens on `127.0.0.1` and runs without Board, an Institute account, or PostgreSQL. The launch URL grants access to the local app for that server run. Keep it on your computer and avoid publishing the local port.
-
-Codex keeps its sign-in under `~/.agiconnector/codex`, separate from the regular Codex profile. Disconnecting ChatGPT signs out of this app's profile. The Claude key stays in the server process's memory until you disconnect or stop the app. Conversations are held in the browser tab for the current page and prompts go to the selected provider.
-
-Run `npm test` to verify the standalone app with simulated provider responses.
-
-## Factory backend
-
-The original Factory backend is also included. It handles authenticated projects, run admission, receipts, and project sharing. It creates its tables in the PostgreSQL database you configure on first startup.
-
-1. Install Node.js 24 and create a fresh PostgreSQL database with a dedicated application role. Give the role permission to create tables in that database.
-2. Copy `.env.example` to `.env` and set `FACTORY_DATABASE_URL` for your database. Set `FACTORY_ORIGIN` to the origin your clients will use and `FACTORY_PUBLIC_DIR` to the directory that contains your Factory frontend, if you serve one. The example origin and port are for local use.
-3. Set `FACTORY_INSTITUTE_ME` to your Board/Institute session service on the same host. It must be an HTTP endpoint on `127.0.0.1` at `/api/me`. Factory forwards the session cookie and checks the account ID and Board utility grant returned by that service.
+Install Node.js 24 or newer and clone this repository. No package install is needed for the local Board backend.
 
 ```sh
-npm --prefix factory/backend ci --ignore-scripts
-node --env-file=.env factory/backend/server.mjs
+npm start
 ```
 
-The API listens on loopback. `GET /factory/api/session` returns `401` without a session cookie and `200` with an authorized session. For a hosted installation, route the public origin to the loopback service through your proxy.
+Leave that terminal running. The local API listens at `http://127.0.0.1:4396` by default. On Windows PowerShell, use `npm.cmd` if script execution blocks `npm`.
 
-The Factory HTTP entry point runs its arithmetic worker. Its native command interface remains available for installations that integrate a compatible execution adapter. The standalone chat uses the provider connections described above.
+## Connect your AI
+
+In a second terminal in the repository, choose either provider.
+
+**ChatGPT.** Install the latest [official Codex CLI](https://learn.chatgpt.com/docs/cli). Check that `codex --version` works. On Windows use the standalone native executable, or set `AGICONNECTOR_CODEX_BIN` to its full path.
+
+```sh
+npm run ai -- connect chatgpt
+npm run ai -- chat chatgpt "Say hello"
+```
+
+Finish the Codex sign-in in your own browser before sending a message.
+
+**Claude.** Create a [Claude Console API key](https://platform.claude.com/settings/keys) and enter it at the hidden prompt. Requests use that key's Claude API billing.
+
+```sh
+npm run ai -- connect claude
+npm run ai -- chat claude "Say hello"
+```
+
+Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disconnect chatgpt` or `npm run ai -- disconnect claude` to clear a connection from this backend.
+
+## Use the API
+
+Send the `sessionToken` from `~/.agiconnector/backend/endpoint.json` as the `X-Connector-Session` header. The file is created when you start the backend. Keep the token local to your own installation.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /board/api/health` | Check the original Board service |
+| `GET /board/api/workspaces` | List local workspaces |
+| `POST /board/api/workspaces/:id/register` | Register a workspace with `{"client":"local-client","board":{"name":"My Board"}}` |
+| `GET /board/api/workspaces/:id` | Read the workspace snapshot |
+| `POST /board/api/workspaces/:id/edit` | Apply the Board edit contract |
+| `GET /board/api/workspaces/:id/events` | Subscribe to Board changes |
+| `GET /api/accounts` | Check the local provider connections |
+| `POST /api/connect/:provider` | Start ChatGPT sign-in with `{}` or connect Claude with a JSON `key` |
+| `POST /api/disconnect/:provider` | Disconnect a provider with `{}` |
+| `POST /api/chat` | Get a reply from a connected provider |
+
+For `POST /api/chat` use `Content-Type: application/json` and send a request like this. Include earlier user and assistant messages to continue a conversation.
+
+```json
+{
+  "provider": "chatgpt",
+  "messages": [{ "role": "user", "content": "Say hello" }]
+}
+```
+
+The Board workspace and Command routes retain the [AGIFactory backend contracts](https://github.com/katiejliu07/AGIFactory/blob/f3b344d5f5ec899066f66d1d89cbd128efd493e6/engineering/architecture-skeleton.md). To enable the Command host routes, supply your own random 32–128 character URL-safe token through `AGICONNECTOR_COMMAND_TOKEN` at startup, then use it in the standard `Authorization: Bearer` header alongside the local session header.
+
+Board data and the separate Codex sign-in profile live under `~/.agiconnector/backend`. Set `AGICONNECTOR_HOME` to use a different directory. The Claude key stays in server memory until disconnect or shutdown. The API listens on loopback and is intended for local use. The hosted Board's driver, shared accounts, and Work or Talk relays are separate services.
+
+## Verify
+
+```sh
+npm test
+```
+
+This runs the Board and Command tests plus the local gateway and provider tests. The provider tests use simulated responses.
+
+The Factory service included in `factory/backend` has its own PostgreSQL and Institute session setup. It is independent of the local Board API described above. The `.env.example` file applies to Factory.
