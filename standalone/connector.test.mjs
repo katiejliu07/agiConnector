@@ -9,6 +9,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createProviders } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
 
+const basicExecHelp = [
+  '  -s, --sandbox <MODE>', '      --skip-git-repo-check', '      --ephemeral',
+  '      --json', '  -o, --output-last-message <FILE>',
+].join('\n');
+
 test('the gateway serves and protects the original Board workspace backend', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'agiconnector-board-'));
   const board = await startBoard(directory);
@@ -40,6 +45,9 @@ test('a fresh installation can connect and chat with each provider independently
   const accounts = createProviders({
     async runCodex(args, options) {
       if (args.join(' ') === 'login status') return { error: codexConnected ? null : { code: 1 } };
+      if (args.join(' ') === 'exec --help') {
+        return { stdout: basicExecHelp + '\n      --ignore-user-config\n      --ignore-rules\n      --no-subagents' };
+      }
       if (args.join(' ') === 'login') {
         options.notice('Open https://other.example/oauth/authorize?state=test&code_challenge=test\n');
         options.notice('Open ' + loginUrl);
@@ -52,7 +60,9 @@ test('a fresh installation can connect and chat with each provider independently
         return { error: null };
       }
       assert(args.includes('read-only'));
-      assert(args.includes('shell_tool'));
+      assert(args.includes('features.shell_tool=false'));
+      assert(args.includes('--ignore-user-config'));
+      assert(!args.includes('--web-search'));
       if (options.input.includes('Check limit')) return { error: { code: 1 }, stderr: 'usage limit reached' };
       assert(options.input.includes('Hello'));
       return { error: null, stdout: JSON.stringify({
@@ -120,6 +130,38 @@ test('a fresh installation can connect and chat with each provider independently
   assert.equal((await status()).claude.state, 'connected');
   assert.equal((await app('/api/disconnect/claude', {})).status, 200);
   assert.equal((await status()).claude.state, 'disconnected');
+});
+
+test('Talk can send with an older signed-in Codex CLI while keeping tools disabled', async () => {
+  let launches = 0;
+  let helpChecks = 0;
+  const providers = createProviders({
+    async runCodex(args, options) {
+      if (args.join(' ') === 'login status') return {};
+      if (args.join(' ') === 'exec --help') {
+        helpChecks += 1;
+        return { stdout: basicExecHelp };
+      }
+      if (args.join(' ') === 'mcp list --json') {
+        return { stdout: JSON.stringify([{ name: 'local_fixture', enabled: true }]) };
+      }
+      launches += 1;
+      for (const flag of ['--ignore-user-config', '--ignore-rules', '--web-search', '--no-subagents', '--disable']) {
+        assert(!args.includes(flag), flag);
+      }
+      for (const option of [
+        'read-only', 'never', 'web_search="disabled"', 'features.shell_tool=false',
+        'mcp_servers.local_fixture.enabled=false', '--ephemeral',
+      ]) assert(args.includes(option), option);
+      assert.equal(options.captureReply, true);
+      return { answer: 'Compatible reply' };
+    },
+  });
+  const messages = [{ role: 'user', content: 'Hi' }];
+  assert.equal(await providers.chat('chatgpt', messages), 'Compatible reply');
+  assert.equal(await providers.chat('chatgpt', messages), 'Compatible reply');
+  assert.equal(launches, 2);
+  assert.equal(helpChecks, 1);
 });
 
 test('Board browser session, attachments, and Dot routes use the same local account and conversation state', async t => {

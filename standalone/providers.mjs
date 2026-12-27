@@ -5,6 +5,14 @@ import { join } from 'node:path';
 import { stateDirectory } from './state.mjs';
 
 const codexAuthStorage = ['-c', 'cli_auth_credentials_store="file"'];
+const codexChatConfig = [
+  '-c', 'web_search="disabled"',
+  '-c', 'features.shell_tool=false',
+  '-c', 'features.unified_exec=false',
+  '-c', 'features.plugins=false',
+  '-c', 'features.multi_agent=false',
+  '-c', 'features.multi_agent_v2=false',
+];
 const claudeOrigin = 'https://api.anthropic.com';
 const modelId = /^claude-[a-z0-9.-]+$/;
 
@@ -22,9 +30,9 @@ function codexRunner(executable, stateDir) {
     .filter(([key]) => systemVariables.has(key.toLowerCase())));
   env.CODEX_HOME = codexHome;
 
-  return async (args, { input, signal, notice, timeout = 8000 } = {}) => {
+  return async (args, { input, signal, notice, timeout = 8000, captureReply = false } = {}) => {
     await Promise.all([codexHome, workDir].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
-    const replyPath = input === undefined ? undefined : join(workDir, 'reply-' + randomUUID() + '.txt');
+    const replyPath = captureReply ? join(workDir, 'reply-' + randomUUID() + '.txt') : undefined;
     const cliArgs = replyPath ? [...args.slice(0, -1), '--output-last-message', replyPath, args.at(-1)] : args;
     try {
       const result = await new Promise(resolve => {
@@ -60,7 +68,7 @@ function signInUrl(output) {
   }
 }
 
-function codexAnswer(stdout) {
+function codexAnswer(stdout = '') {
   let answer;
   for (const line of stdout.split(/\r?\n/)) {
     try {
@@ -82,8 +90,9 @@ function chatPrompt(messages) {
 
 function codexFailure({ error, stderr, stdout }) {
   const detail = (stderr ?? '') + '\n' + (stdout ?? '');
-  if (error?.code === 'ENOENT' || /unknown (?:argument|feature)|unexpected argument|unrecognized (?:option|feature)/i.test(detail)) {
-    return requestError(502, 'Update the official Codex CLI, then restart the backend.');
+  if (error?.code === 'ENOENT' ||
+      /(?:^|\n)\s*error:\s*(?:unknown (?:argument|feature)|unexpected argument|unrecognized (?:option|feature))/i.test(detail)) {
+    return requestError(502, 'The installed Codex CLI rejected the local chat options. Update Codex and restart the backend.');
   }
   if (/not logged in|unauthorized|authentication|token refresh/i.test(detail)) {
     return requestError(409, 'ChatGPT authentication was rejected. Disconnect and sign in again.');
@@ -98,6 +107,37 @@ function codexFailure({ error, stderr, stdout }) {
   return requestError(502, 'Codex did not return a reply. Check the CLI installation and account access.');
 }
 
+function codexExecFlags({ stdout, stderr }) {
+  const flags = new Set();
+  for (const line of ((stdout ?? '') + '\n' + (stderr ?? '')).split(/\r?\n/)) {
+    const flag = /^\s+(?:-\w,\s+)?(--[a-z-]+)(?=[\s,]|$)/.exec(line)?.[1];
+    if (flag) flags.add(flag);
+  }
+  if (!flags.has('--sandbox') || !flags.has('--skip-git-repo-check') ||
+      (!flags.has('--json') && !flags.has('--output-last-message'))) {
+    throw requestError(502, 'This Codex CLI lacks the required local chat options. Update Codex and restart the backend.');
+  }
+  return flags;
+}
+
+async function legacyMcpOverrides(runCodex, signal) {
+  // Older releases load the app's own profile. Disable each configured server explicitly.
+  // An empty mcp_servers table does not remove inherited entries in those releases.
+  const result = await runCodex(['mcp', 'list', '--json'], { signal });
+  if (!result.error) {
+    try {
+      const servers = JSON.parse(result.stdout);
+      if (Array.isArray(servers) && servers.every(server =>
+        typeof server?.name === 'string' && /^[A-Za-z0-9_-]+$/.test(server.name) &&
+        typeof server.enabled === 'boolean')) {
+        return servers.filter(server => server.enabled)
+          .flatMap(server => ['-c', 'mcp_servers.' + server.name + '.enabled=false']);
+      }
+    } catch {}
+  }
+  throw requestError(502, 'Codex could not verify the local chat tool settings. Update Codex and restart the backend.');
+}
+
 export function createProviders({
   request = fetch,
   state = stateDirectory(),
@@ -106,6 +146,18 @@ export function createProviders({
   let login;
   let loginError;
   let claude;
+  let execFlags;
+
+  function supportedExecFlags() {
+    execFlags ??= runCodex(['exec', '--help']).then(result => {
+      if (result.error) throw codexFailure(result);
+      return codexExecFlags(result);
+    }).catch(error => {
+      execFlags = undefined;
+      throw error;
+    });
+    return execFlags;
+  }
 
   async function chatgptStatus() {
     if (login) return { state: 'connecting', url: login.url };
@@ -194,16 +246,24 @@ export function createProviders({
         if ((await chatgptStatus()).state !== 'connected') {
           throw requestError(409, 'Connect your ChatGPT account first.');
         }
+        const flags = await supportedExecFlags();
+        const optional = ['--ignore-user-config', '--ignore-rules', '--ephemeral', '--no-subagents', '--json']
+          .filter(flag => flags.has(flag));
+        const mcp = flags.has('--ignore-user-config') ? [] : await legacyMcpOverrides(runCodex, signal);
         const effort = ['low', 'medium', 'high'].includes(options.effort)
           ? ['-c', 'model_reasoning_effort="' + options.effort + '"'] : [];
         const pictures = (messages.at(-1)?.images || []).flatMap(image => ['--image', image.path]);
+        if (pictures.length && !flags.has('--image')) {
+          throw requestError(400, 'This Codex CLI does not support image attachments in local chat.');
+        }
         const result = await runCodex([
-          ...effort,
-          '--ask-for-approval', 'never', 'exec', '--sandbox', 'read-only', '--ignore-user-config',
-          '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--web-search', 'disabled',
-          '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'plugins',
-          '--no-subagents', '--json', ...pictures, '-',
-        ], { input: chatPrompt(messages), signal, timeout: 180000 });
+          ...codexChatConfig, ...mcp, ...effort,
+          '--ask-for-approval', 'never', 'exec', '--sandbox', 'read-only', '--skip-git-repo-check',
+          ...optional, ...pictures, '-',
+        ], {
+          input: chatPrompt(messages), signal, timeout: 180000,
+          captureReply: flags.has('--output-last-message'),
+        });
         const answer = !result.error && (result.answer?.trim() || codexAnswer(result.stdout));
         if (!answer || !answer.trim()) throw codexFailure(result);
         return answer;
