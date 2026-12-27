@@ -1,0 +1,109 @@
+.submissions-db-launch {
+  width: 100%;
+  min-height: 60px;
+  justify-content: space-between;
+  padding-inline: 18px;
+  font-size: 17px;
+}
+.submissions-db-launch span { font-size: 22px; line-height: 1; }
+#integrations-view:has(.submissions-db-view:not([hidden])) {
+  padding-inline: clamp(12px, 4vw, 52px);
+}
+.submissions-db-view { max-width: 1340px; margin: auto; }
+.submissions-db-back { margin-bottom: 12px; }
+.submissions-db-shell {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--paper);
+}
+.submissions-db-toolbar, .submissions-db-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 14px;
+}
+.submissions-db-toolbar h2 { margin: 0; font-size: 17px; }
+.submissions-db-location { color: var(--muted); font: 12px var(--font-data); }
+.submissions-db-actions { margin-left: auto; display: flex; gap: 6px; }
+.submissions-db-breadcrumb { background: var(--field); gap: 4px; }
+.submissions-db-separator { color: var(--muted); padding: 0 2px; }
+.submissions-db-panes { display: grid; grid-template-columns: minmax(180px, 25%) minmax(0, 1fr); min-height: 330px; }
+.submissions-db-tree {
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px;
+}
+.submissions-db-entry {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid transparent;
+  padding: 5px 7px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.submissions-db-entry:hover, .submissions-db-entry[aria-current] {
+  color: var(--accent-soft);
+  background: var(--highlight);
+}
+.submissions-db-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.submissions-db-entry:is(.submissions-db-folder, .submissions-db-document)::before {
+  content: '';
+  display: inline-block;
+  box-sizing: border-box;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 11px;
+  border: 1px solid currentColor;
+}
+.submissions-db-entry.submissions-db-folder::before {
+  color: var(--warning);
+  border-top-width: 3px;
+  border-radius: 2px;
+}
+.submissions-db-entry.submissions-db-document::before {
+  width: 10px;
+  height: 13px;
+  flex-basis: 10px;
+  border-radius: 1px;
+  color: var(--muted);
+}
+.submissions-db-child { margin-left: 12px; }
+.submissions-db-grandchild { margin-left: 24px; }
+.submissions-db-list { min-width: 0; overflow: auto; }
+.submissions-db-list table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.submissions-db-list :is(th, td) { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 10px; }
+.submissions-db-list th { font-weight: 600; background: var(--raised); }
+.submissions-db-list td:first-child { padding: 2px 3px; }
+.submissions-db-list :is(th, td):nth-child(n+2) { white-space: nowrap; }
+.submissions-db-status { padding: 9px 14px; color: var(--muted); font-size: 12px; margin: 0; border-top: 1px solid var(--line); }
+.submissions-db-inspector { border-top: 1px solid var(--line); padding: 12px; }
+.submissions-db-file-header, .submissions-db-file-header > div { display: flex; align-items: center; gap: 8px; }
+.submissions-db-file-header { justify-content: space-between; }
+.submissions-db-inspector pre {
+  margin: 10px 0 0;
+  max-height: 340px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: 12px/1.65 var(--font-data);
+}
+@media (max-width: 660px) {
+  .submissions-db-panes { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .submissions-db-tree { max-height: 165px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .submissions-db-list :is(th, td):last-child { display: none; }
+}

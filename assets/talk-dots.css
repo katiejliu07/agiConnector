@@ -1,0 +1,109 @@
+#talk-view {
+  --dot-manager-width: clamp(152px, 15vw, 212px);
+  --dot-manager-top: calc(var(--dock-inset) + var(--chrome-size) + 8px);
+}
+#talk-view:has(.talk-dot-manager:not([hidden])) .talk-shell { left: var(--dot-manager-width); }
+.talk-dot-manager {
+  position: absolute; inset: var(--dot-manager-top) auto 0 0;
+  display: flex; flex-direction: column; gap: 10px;
+  width: var(--dot-manager-width); min-height: 0; overflow: auto;
+  box-sizing: border-box; padding: 12px 10px;
+  background: var(--field); border-right: 1px solid var(--control-line);
+}
+.talk-dot-manager[hidden], .talk-dot-closed[hidden], .talk-dot-dialog [hidden] { display: none; }
+.talk-dot-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.talk-dot-header h2 { margin: 0; font-size: 14px; }
+.talk-dot-header .talk-dot-fork { margin-left: auto; min-height: 28px; font-weight: 600; }
+.talk-dot-dialog :is(h2, p) { overflow-wrap: anywhere; }
+.talk-dot-dialog #talk-dot-action-description { line-height: 1.5; margin: 0 0 14px; font-size: 14px; }
+.talk-dot-dialog .talk-dot-status:not(:empty) { margin-top: 10px; }
+.talk-dot-dialog button:disabled { opacity: .55; cursor: wait; }
+.talk-dot-add, .talk-dot-action {
+  border: 1px solid var(--control-line); border-radius: var(--radius-control); color: var(--ink);
+  background: transparent; font: inherit; font-size: 12px; cursor: pointer; padding: 5px 8px; white-space: nowrap;
+}
+.talk-dot-add:hover, .talk-dot-action:hover, .talk-dot-settings:hover { background: var(--raised); }
+.talk-dot-add:disabled, .talk-dot-action:disabled, .talk-dot-settings:disabled { opacity: .45; cursor: default; }
+.talk-dot-add, .talk-dot-settings {
+  display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; padding: 0;
+  font-size: 18px; line-height: 1;
+}
+.talk-dot-settings {
+  border: 1px solid transparent; border-radius: var(--radius-control);
+  color: var(--ink); background: transparent; cursor: pointer;
+}
+.talk-dot-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.talk-dot-menu {
+  position: fixed; inset: auto; width: 156px; box-sizing: border-box; margin: 0; padding: 4px;
+  background: var(--raised); color: var(--ink); border: 1px solid var(--control-line);
+  border-radius: var(--radius-control); box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+}
+.talk-dot-menu-option {
+  display: block; width: 100%; padding: 6px 8px; text-align: left;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.talk-dot-menu-option:hover, .talk-dot-menu-option:focus-visible { background: var(--highlight); }
+.talk-dot-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.talk-dot-choice {
+  display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 7px; min-height: 34px;
+  background: transparent; color: var(--ink); border: 1px solid transparent; border-radius: var(--radius-control);
+  font: inherit; font-size: 13px; padding: 6px; cursor: pointer;
+}
+.talk-dot-choice:hover { background: var(--raised); }
+.talk-dot-choice[aria-pressed="true"] { background: var(--highlight); border-color: var(--glass-rim); }
+.talk-dot-mark { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
+.talk-dot-mark:is([data-phase="queued"], [data-phase="running"]) { background: var(--accent-soft); }
+.talk-dot-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.talk-dot-phase { margin-left: auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.talk-dot-actions { display: flex; align-items: center; gap: 6px; }
+.talk-dot-closed { border-top: 1px solid var(--control-line); padding-top: 8px; color: var(--muted); font-size: 12px; }
+.talk-dot-closed summary { cursor: pointer; }
+.talk-dot-archived { display: flex; align-items: center; justify-content: space-between; margin-top: 5px; gap: 6px; }
+.talk-dot-status { margin: 0; color: var(--muted); font-size: 12px; }
+.talk-dot-status:empty { display: none; }
+.talk-dot-dialog { color: var(--ink); background: var(--raised); border: 1px solid var(--control-line); border-radius: var(--radius-dialog); width: min(390px, 90vw); padding: 18px; }
+.talk-dot-dialog::backdrop { background: rgb(0 0 0 / 44%); }
+.talk-dot-dialog h2 { font-size: 17px; margin: 0 0 12px; }
+.talk-dot-dialog label { display: grid; gap: 5px; }
+.talk-dot-dialog :is(input, select) { min-width: 0; padding: 7px; color: var(--ink); background: var(--field); border: 1px solid var(--control-line); border-radius: var(--radius-control); }
+.talk-dot-model-fields { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0 0 10px; border: 0; }
+.talk-dot-field { display: grid; gap: 5px; }
+.talk-dot-dialog .talk-dot-actions { justify-content: flex-end; margin-top: 14px; }
+
+.web-dev-active #talk-view { --dot-manager-width: 0px; }
+.web-dev-active .talk-dot-manager {
+  position: absolute; display: flex; flex-flow: row wrap; align-items: center; gap: 5px;
+  inset: var(--dot-manager-top) 0 auto; width: auto; max-height: 76px; min-height: 0;
+  padding: 4px 6px; border-right: 0; border-bottom: 1px solid var(--control-line);
+}
+.web-dev-active .talk-dot-manager[hidden] { display: none; }
+.web-dev-active .talk-dot-header h2 { display: none; }
+.web-dev-active .talk-dot-list { display: flex; overflow: auto; }
+.web-dev-active .talk-dot-row { flex: 0 0 auto; }
+.web-dev-active .talk-dot-choice { white-space: nowrap; min-height: 26px; max-width: 128px; }
+.web-dev-active .talk-dot-phase { display: none; }
+.web-dev-active .talk-dot-closed { border: 0; padding-top: 0; }
+.web-dev-active #talk-view:has(.talk-dot-manager:not([hidden])) .talk-shell { top: calc(var(--dot-manager-top) + 78px); }
+
+@media (max-width: 670px) {
+  #talk-view { --dot-manager-width: 0px; }
+  .talk-dot-manager:not([hidden]) {
+    inset: var(--dot-manager-top) 0 auto; width: auto; max-height: 82px; min-height: 0;
+    flex-flow: row wrap; align-items: center; gap: 5px; padding: 4px 7px;
+    border-right: 0; border-bottom: 1px solid var(--control-line);
+  }
+  .talk-dot-header h2, .talk-dot-phase { display: none; }
+  .talk-dot-list { display: flex; overflow: auto; }
+  .talk-dot-row { flex: 0 0 auto; }
+  .talk-dot-choice { min-height: 26px; max-width: 128px; white-space: nowrap; }
+  .talk-dot-closed { border: 0; padding-top: 0; }
+  #talk-view:has(.talk-dot-manager:not([hidden])) .talk-shell { top: calc(var(--dot-manager-top) + 84px); }
+}
+@media (max-width: 760px) {
+  .web-dev-active #talk-view { --dot-manager-top: 0px; }
+}
+
+@media (max-width: 440px) {
+  #talk-view { --dot-manager-top: calc(var(--dock-inset) + 2 * var(--chrome-size) + 8px); }
+}

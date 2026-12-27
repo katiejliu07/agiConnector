@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto';
+import { requestError } from './providers.mjs';
+
+const persona = { codex: 'chatgpt', claude: 'claude' };
+const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
+const uuid = /^[a-f0-9-]{36}$/i;
+const essentials = 'seq, id, client_id, role, text, created, status, error, attachments';
+const transcript = row => ({ ...row, attachments: JSON.parse(row.attachments) });
+
+export function createTalk({ db, accounts, ask, files, settings }) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dots (
+      board TEXT, id TEXT, name TEXT, provider TEXT, model TEXT DEFAULT 'default',
+      effort TEXT DEFAULT 'default', closed INTEGER DEFAULT 0, created INTEGER,
+      PRIMARY KEY(board, id)
+    );
+    CREATE TABLE IF NOT EXISTS talk (
+      seq INTEGER PRIMARY KEY, board TEXT, dot TEXT, id TEXT UNIQUE, client_id TEXT,
+      role TEXT, text TEXT, created INTEGER, status TEXT, error TEXT DEFAULT '',
+      attachments TEXT DEFAULT '[]', dispatch TEXT DEFAULT 'done',
+      UNIQUE(board, dot, client_id)
+    );
+    UPDATE talk SET dispatch='done', status='failed', error='The backend restarted before this reply finished.'
+      WHERE dispatch IN ('queued', 'active');
+  `);
+  const active = new Map();
+  let closed = false;
+  const key = dot => dot.board + '/' + dot.id;
+  const status = dot => active.has(key(dot)) ? 'running' : 'idle';
+  const publicDot = dot => ({
+    id: dot.id, name: dot.name, provider: dot.provider, closed: Boolean(dot.closed), status: status(dot),
+  });
+  const read = db.prepare('SELECT * FROM dots WHERE board=? AND id=?');
+  const ensure = db.prepare('INSERT OR IGNORE INTO dots(board,id,name,provider,created) VALUES(?,?,?,?,?)');
+  const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`);
+  const completed = db.prepare("UPDATE talk SET dispatch='done', status=?, error=? WHERE id=?");
+  const lookup = db.prepare('SELECT ' + essentials + ' FROM talk WHERE board=? AND dot=? AND client_id=?');
+
+  function dotFor(board, id) {
+    if (!identifier.test(board) || !identifier.test(id)) throw requestError(400, 'Invalid Board or Dot.');
+    if (id === 'primary') ensure.run(board, id, 'Dot', settings().prefer === 'claude' ? 'claude' : 'codex', Date.now());
+    const dot = read.get(board, id);
+    if (!dot) throw requestError(404, 'Dot unavailable.');
+    return dot;
+  }
+
+  function history(dot) {
+    return db.prepare('SELECT ' + essentials + ' FROM talk WHERE board=? AND dot=? ORDER BY seq DESC LIMIT 150')
+      .all(dot.board, dot.id).reverse().map(transcript);
+  }
+
+  function providerContext(dot, next) {
+    const previous = db.prepare(`SELECT ${essentials} FROM talk WHERE board=? AND dot=? AND seq<? AND
+       (role='assistant' OR (role='user' AND status='seen')) ORDER BY seq DESC LIMIT 24`)
+      .all(dot.board, dot.id, next.seq).reverse().map(transcript);
+    while (previous[0]?.role === 'assistant') previous.shift();
+    const context = previous.concat(transcript(next)).map(row => ({
+      role: row.role,
+      content: files.prompt(dot.board, row.text, row.attachments),
+      images: files.images(dot.board, row.attachments),
+    }));
+    while (context.length > 1 && context.reduce((size, row) => size + row.content.length, 0) > 30000) {
+      context.splice(0, 2);
+    }
+    return context;
+  }
+
+  async function advance(dot) {
+    if (closed || active.has(key(dot)) || dot.closed) return;
+    const next = db.prepare("SELECT * FROM talk WHERE board=? AND dot=? AND dispatch='queued' ORDER BY seq LIMIT 1")
+      .get(dot.board, dot.id);
+    if (!next) return;
+    const controller = new AbortController();
+    active.set(key(dot), controller);
+    db.prepare("UPDATE talk SET dispatch='active' WHERE id=?").run(next.id);
+    try {
+      const answer = await ask(persona[dot.provider], providerContext(dot, next), controller.signal,
+        { model: dot.model, effort: dot.effort });
+      if (closed || controller.signal.aborted) throw Error('Turn stopped.');
+      db.exec('BEGIN');
+      try {
+        completed.run('seen', '', next.id);
+        add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done');
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      if (!closed) {
+        const message = controller.signal.aborted ? 'Turn stopped.' : (error.status ? error.message : 'Dot could not complete that message.');
+        completed.run('failed', message, next.id);
+      }
+    } finally {
+      active.delete(key(dot));
+      if (!closed) queueMicrotask(() => void advance(dotFor(dot.board, dot.id)));
+    }
+  }
+
+  function rename(value) {
+    const name = typeof value === 'string' ? value.trim() : '';
+    if (!name || name.length > 80) throw requestError(400, 'Enter a Dot name up to 80 characters.');
+    return name;
+  }
+
+  return {
+    async conversation(board, id, action, body) {
+      let dot = dotFor(board, id);
+      if (dot.closed) throw requestError(410, 'This Dot is closed.');
+      if (!action) {
+        const available = await accounts();
+        let connected = available[persona[dot.provider]]?.state === 'connected';
+        const messages = history(dot);
+        const other = dot.provider === 'codex' ? 'claude' : 'codex';
+        if (id === 'primary' && !connected && !messages.length && available[persona[other]]?.state === 'connected') {
+          db.prepare("UPDATE dots SET provider=?, model='default', effort='default' WHERE board=? AND id=?").run(other, board, id);
+          dot = dotFor(board, id);
+          connected = true;
+        }
+        return {
+          conversation: { id, title: dot.name },
+          messages, dot: publicDot(dot),
+          capabilities: { send: connected, files: true, keep_working: false,
+            ...(!connected && { reason: 'Connect ' + (dot.provider === 'codex' ? 'ChatGPT' : 'Claude') + ' in Board Accounts.' }) },
+          work: null,
+        };
+      }
+      if (action === 'stop') {
+        active.get(key(dot))?.abort();
+        db.prepare("UPDATE talk SET status='failed', dispatch='done', error='Turn stopped.' WHERE board=? AND dot=? AND dispatch='queued'").run(board, id);
+        return { stopped: true, status: 'stopped', work: null };
+      }
+      if (action !== 'messages') throw requestError(404, 'Talk action unavailable on this installation.');
+      const { client_id: client, text, attachments = [] } = body || {};
+      if (typeof client !== 'string' || !uuid.test(client) || typeof text !== 'string' || text.length > 16000 ||
+          !Array.isArray(attachments) || attachments.length > 20 || (!text.trim() && !attachments.length)) {
+        throw requestError(400, 'Enter a message up to 16,000 characters or attach local files.');
+      }
+      const attachmentsInfo = files.manifest(board, attachments);
+      const previous = lookup.get(board, id, client);
+      if (previous) {
+        if (previous.text !== text || previous.attachments !== JSON.stringify(attachmentsInfo)) {
+          throw requestError(409, 'That message ID belongs to different content.');
+        }
+        return { message: transcript(previous) };
+      }
+      if ((await accounts())[persona[dot.provider]]?.state !== 'connected') throw requestError(409, 'Connect this Dot’s provider in Accounts.');
+      // Recheck after account status, since another tab can retry an operation while the CLI is checked.
+      const current = lookup.get(board, id, client);
+      if (current) {
+        if (current.text !== text || current.attachments !== JSON.stringify(attachmentsInfo)) throw requestError(409, 'That message ID belongs to different content.');
+        return { message: transcript(current) };
+      }
+      if (dotFor(board, id).closed) throw requestError(410, 'This Dot is closed.');
+      add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued');
+      const receipt = transcript(lookup.get(board, id, client));
+      void advance(dot);
+      return { message: receipt };
+    },
+
+    async dots(board, id, action, body) {
+      dotFor(board, 'primary');
+      if (!id && !action) return { dots: db.prepare('SELECT * FROM dots WHERE board=? ORDER BY created,id').all(board).map(publicDot), editable: true };
+      if (action === 'create') {
+        const provider = body?.provider || settings().prefer;
+        if (!Object.hasOwn(persona, provider)) throw requestError(400, 'Choose ChatGPT or Claude.');
+        const fresh = randomUUID();
+        const count = db.prepare('SELECT count(*) AS count FROM dots WHERE board=?').get(board).count;
+        ensure.run(board, fresh, body?.name ? rename(body.name) : 'Dot ' + (count + 1), provider, Date.now());
+        return publicDot(dotFor(board, fresh));
+      }
+      const dot = dotFor(board, id);
+      if (action === 'rename') {
+        db.prepare('UPDATE dots SET name=? WHERE board=? AND id=?').run(rename(body?.name), board, id);
+      } else if (action === 'close') {
+        await this.conversation(board, id, 'stop');
+        db.prepare('UPDATE dots SET closed=1 WHERE board=? AND id=?').run(board, id);
+      } else if (action === 'restore' || action === 'reopen') {
+        db.prepare('UPDATE dots SET closed=0 WHERE board=? AND id=?').run(board, id);
+      } else if (action === 'fork') {
+        const fresh = body?.client_id;
+        if (typeof fresh !== 'string' || !uuid.test(fresh) || fresh === id) throw requestError(400, 'Invalid fork identity.');
+        if (read.get(board, fresh)) return { ...publicDot(dotFor(board, fresh)), mode: 'transcript' };
+        db.exec('BEGIN');
+        try {
+          ensure.run(board, fresh, rename(body.name), dot.provider, Date.now());
+          db.prepare('UPDATE dots SET model=?, effort=? WHERE board=? AND id=?').run(dot.model, dot.effort, board, fresh);
+          for (const row of history(dot)) {
+            add.run(board, fresh, randomUUID(), null, row.role, row.text, row.created, row.status, JSON.stringify(row.attachments), 'done');
+          }
+          db.exec('COMMIT');
+        } catch (error) { db.exec('ROLLBACK'); throw error; }
+        return { ...publicDot(dotFor(board, fresh)), mode: 'transcript' };
+      } else if (action === 'settings') {
+        const providers = await accounts();
+        const models = Object.entries(persona)
+          .filter(([provider, account]) => provider === dot.provider || providers[account].state === 'connected')
+          .map(([provider]) => ({
+            id: provider + '-default', provider,
+            label: provider === 'codex' ? 'ChatGPT default' : providers.claude.model || 'Claude account default',
+            default_effort: 'default',
+            efforts: (provider === 'codex' ? ['default', 'low', 'medium', 'high'] : ['default']).map(id => ({ id })),
+          }));
+        if (!body) return { models, model: dot.provider + '-default', effort: dot.effort };
+        const selected = models.find(model => model.id === body.model && model.efforts.some(level => level.id === body.effort));
+        if (!selected) {
+          throw requestError(400, 'Choose a model and supported effort.');
+        }
+        if (active.has(key(dot))) throw requestError(409, 'Wait for the Dot to finish before changing its provider.');
+        db.prepare("UPDATE dots SET provider=?, model='default', effort=? WHERE board=? AND id=?")
+          .run(selected.provider, body.effort, board, id);
+      } else throw requestError(404, 'Dot action unavailable.');
+      return publicDot(dotFor(board, id));
+    },
+
+    close() {
+      closed = true;
+      for (const controller of active.values()) controller.abort();
+    },
+  };
+}

@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProviders, requestError } from './providers.mjs';
 import { stateDirectory } from './state.mjs';
+import { serveBoardPage } from './web.mjs';
+import { createLocalBoard } from './local-board.mjs';
 
 const host = '127.0.0.1';
 const providerNames = new Set(['chatgpt', 'claude']);
@@ -18,12 +20,12 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function readJson(req) {
+async function readJson(req, limit = 96 * 1024) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 96 * 1024) throw requestError(413, 'The request is too large.');
+    if (bytes > limit) throw requestError(413, 'The request is too large.');
     chunks.push(chunk);
   }
   try {
@@ -63,7 +65,7 @@ export async function startBoard(state, commandToken = '') {
     BOARD_LOCAL_RELAY_TOKEN: relayToken,
   };
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
-  const child = fork(boardSource, [], { cwd: state, env, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const child = fork(boardSource, [], { cwd: state, env, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
   try {
     const port = await new Promise((accept, reject) => {
       const timer = setTimeout(() => reject(Error('Board backend did not start.')), 10000);
@@ -93,6 +95,7 @@ export async function startBoard(state, commandToken = '') {
 function forwardBoard(req, res, board, url) {
   const headers = { ...req.headers, host: host + ':' + board.port, 'x-board-local-relay': board.relayToken };
   delete headers['x-connector-session'];
+  delete headers.cookie;
   delete headers.origin;
   delete headers.connection;
   const upstream = request({
@@ -115,10 +118,10 @@ function forwardBoard(req, res, board, url) {
   req.pipe(upstream);
 }
 
-export async function startConnector({ port = 4396, providers = createProviders(), board } = {}) {
+export async function startConnector({ port = 4396, providers = createProviders(), board, state } = {}) {
   const sessionToken = randomBytes(32).toString('base64url');
   const sessionBytes = Buffer.from(sessionToken);
-  const busy = new Set();
+  const busy = new Map();
   const changing = new Set();
   let address;
 
@@ -132,6 +135,20 @@ export async function startConnector({ port = 4396, providers = createProviders(
     }
   }
 
+  async function ask(provider, conversation, signal, options) {
+    const count = busy.get(provider) || 0;
+    if (count >= 4 || changing.has(provider)) throw requestError(409, 'Wait for a provider request to finish.');
+    busy.set(provider, count + 1);
+    try { return await providers.chat(provider, conversation, signal, options); }
+    finally {
+      const remaining = busy.get(provider) - 1;
+      if (remaining) busy.set(provider, remaining);
+      else busy.delete(provider);
+    }
+  }
+
+  const local = state && createLocalBoard({ state, providers, ask, json, readJson });
+
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -142,14 +159,20 @@ export async function startConnector({ port = 4396, providers = createProviders(
       }
       const url = new URL(req.url, address);
       const { pathname } = url;
-      if (req.method === 'GET' && pathname === '/') {
-        json(res, 200, { service: 'AGI Connector Board backend', board: '/board/api', accounts: '/api/accounts' });
-        return;
-      }
-      const supplied = Buffer.from(String(req.headers['x-connector-session'] ?? ''));
+      if (await serveBoardPage(req, res, pathname)) return;
+      const cookie = /(?:^|;\s*)agi_board_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+      const supplied = Buffer.from(String(req.headers['x-connector-session'] ?? cookie ?? ''));
       if (supplied.length !== sessionBytes.length || !timingSafeEqual(supplied, sessionBytes)) {
         throw requestError(401, 'Provide this local backend session token.');
       }
+      if (pathname === '/api/session' && ['GET', 'POST'].includes(req.method)) {
+        if (req.method === 'POST') {
+          res.setHeader('Set-Cookie', 'agi_board_session=' + sessionToken + '; Path=/; HttpOnly; SameSite=Strict');
+        }
+        json(res, 200, { ok: true });
+        return;
+      }
+      if (local && await local.handle(req, res, url)) return;
       if (pathname.startsWith(boardPrefix + '/')) {
         if (!board) throw requestError(503, 'The local Board backend is unavailable.');
         forwardBoard(req, res, board, url);
@@ -166,16 +189,10 @@ export async function startConnector({ port = 4396, providers = createProviders(
       const body = await readJson(req);
       if (pathname === '/api/chat') {
         const { provider, conversation } = readConversation(body);
-        if (busy.has(provider) || changing.has(provider)) throw requestError(409, 'Wait for the current request to finish.');
-        busy.add(provider);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
-        try {
-          const answer = await providers.chat(provider, conversation, controller.signal);
-          if (!res.destroyed) json(res, 200, { answer });
-        } finally {
-          busy.delete(provider);
-        }
+        const answer = await ask(provider, conversation, controller.signal);
+        if (!res.destroyed) json(res, 200, { answer });
         return;
       }
       const action = /^\/api\/(connect|disconnect)\/(chatgpt|claude)$/.exec(pathname);
@@ -190,6 +207,7 @@ export async function startConnector({ port = 4396, providers = createProviders(
       });
     }
   });
+  if (local) server.once('close', () => local.close());
   await new Promise((accept, reject) => {
     server.once('error', reject);
     server.listen(port, host, accept);
@@ -205,11 +223,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const port = Number(process.env.AGICONNECTOR_PORT || 4396);
     const state = stateDirectory();
     board = await startBoard(state, process.env.AGICONNECTOR_COMMAND_TOKEN);
-    connector = await startConnector({ port, board, providers: createProviders({ state }) });
+    connector = await startConnector({ port, board, state, providers: createProviders({ state }) });
     const { origin, sessionToken } = connector;
     await writeFile(join(state, 'endpoint.json'), JSON.stringify({ origin, sessionToken }) + '\n', { mode: 0o600 });
-    console.log('AGI Connector backend listening at ' + origin);
-    console.log('In a second terminal, run npm run ai -- accounts');
+    console.log('Open the local Board in your browser:\n' + origin + '/board/#session=' + sessionToken);
     const stop = () => {
       connector.server.close();
       connector.server.closeAllConnections();

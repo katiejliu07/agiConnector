@@ -1,0 +1,81 @@
+/* Agent message editor. It is laid over the CLI's own input box ("overlay"), floats over the
+   terminal's last rows when that box is out of view, and reserves a strip only as a docked bar. */
+.terminal-pane { --composer-reserve: 48px; }
+.terminal-pane[data-composer-mode="bar"] .terminal-emulator { bottom: var(--composer-reserve); }
+.terminal-pane[data-composer][data-composer-mode]:not([data-composer-mode="bar"]) .terminal-emulator { bottom: 4px; }
+.terminal-composer {
+  position: absolute; z-index: 3; left: 6px; right: 6px; bottom: 6px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: none;
+}
+.composer-dock { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
+.terminal-composer > .composer-dock { pointer-events: none; }
+.composer-dock > *, .composer-row { pointer-events: auto; }
+.composer-dock-toggle { display: none; }
+.composer-row {
+  position: relative; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 2px;
+  border: 1px solid var(--control-line); border-radius: var(--radius-card); background: var(--raised);
+  box-shadow: 0 -6px 18px #0302072e;
+}
+.composer-row:focus-within { border-color: var(--accent); }
+.composer-row textarea {
+  flex: 1; min-width: 0; min-height: 34px; margin: 0; padding: 7px 6px; resize: none; overflow-y: auto;
+  border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 14px; line-height: 1.4;
+}
+.composer-row textarea::placeholder { color: var(--muted); }
+.composer-row textarea[readonly] { cursor: progress; }
+.composer-row .chrome-button, .composer-dock-toggle { width: 34px; height: 34px; flex: 0 0 34px; color: var(--muted); }
+.composer-row .chrome-button:hover:not(:disabled), .composer-dock-toggle:hover { color: var(--ink); }
+.terminal-composer .composer-toggle[aria-expanded="true"] { color: var(--accent-soft); }
+.composer-row .composer-send:not(:disabled) { color: var(--on-accent); background: var(--accent); }
+.composer-row .composer-send:not(:disabled):hover { background: var(--accent-active); }
+.terminal-composer[aria-busy] .composer-send { cursor: progress; }
+.terminal-pane[data-direct] .terminal-composer:not([data-mode="overlay"]) .composer-row { border-style: dashed; }
+.terminal-pane[data-direct] .terminal-composer:is([data-mode="bar"], [data-mode="float"]) .composer-row::before {
+  content: "Keys go to the terminal · click here to compose"; position: absolute; right: 8px; bottom: calc(100% + 4px);
+  padding: 2px 7px; border-radius: var(--radius-control); color: var(--muted); background: var(--raised); font-size: 11px;
+}
+.terminal-pane[data-direct] .terminal-composer[data-mode="overlay"] .composer-row::before { content: none; }
+.composer-keys, .composer-chip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px; max-width: 100%; padding: 3px;
+  border: 1px solid var(--glass-rim); border-radius: var(--radius-card); background: var(--glass-base); box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(17px) saturate(138%); backdrop-filter: blur(17px) saturate(138%);
+}
+.composer-keys button, .composer-chip button {
+  min-width: 34px; height: 28px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--radius-control);
+  color: var(--ink); background: var(--paper); font: 500 12px var(--font-data); white-space: nowrap;
+}
+.composer-keys button:hover, .composer-chip button:hover { border-color: var(--control-line); background: var(--highlight); }
+.composer-keys [data-action="direct"], .composer-chip button { color: var(--accent-soft); font-family: var(--font-ui); }
+.composer-chip-text { padding: 0 6px; color: var(--ink); font-size: 12px; line-height: 1.4; }
+.composer-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer-status { max-width: 100%; color: var(--ink); font-size: 12px; line-height: 1.4; }
+.composer-status:not(:empty) { padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--raised); }
+/* Overlay: one message box. The editor covers the CLI's input text in the terminal's own font and
+   cell grid; the CLI keeps drawing its prompt, frame and hints around it. */
+.terminal-composer[data-mode="overlay"] { inset: 0; }
+.terminal-composer[data-mode="overlay"] .composer-row {
+  position: absolute; padding: 0; border: 0; border-radius: 0; background: var(--paper); box-shadow: none;
+}
+.terminal-composer[data-mode="overlay"] .composer-row > .chrome-button { display: none; }
+.terminal-composer[data-mode="overlay"] .composer-row textarea { min-height: 0; padding: 0; overflow-y: auto; scrollbar-width: thin; }
+.terminal-composer[data-mode="overlay"] .composer-row:focus-within {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px;
+}
+.terminal-composer[data-mode="overlay"] .composer-dock { position: absolute; right: 8px; bottom: 6px; align-items: flex-end; }
+.terminal-composer:is([data-mode="overlay"], [data-mode="hidden"], [data-mode="direct"]) .composer-dock-toggle {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; flex-basis: 28px; border-radius: var(--radius-control);
+  background: var(--raised); border: 1px solid var(--line);
+}
+.terminal-composer:is([data-mode="hidden"], [data-mode="direct"]) .composer-row { display: none; }
+.terminal-composer:is([data-mode="hidden"], [data-mode="direct"]) .composer-dock { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+.composer-measure { pointer-events: none; }
+
+@media (max-width: 560px) {
+  .terminal-pane { --composer-reserve: 56px; }
+  .composer-row .chrome-button { width: 42px; height: 42px; flex-basis: 42px; }
+  .composer-row textarea { min-height: 42px; padding-block: 10px; font-size: 16px; }
+  .composer-keys button, .composer-chip button { min-width: 40px; height: 36px; }
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .composer-keys, .composer-chip { background: var(--raised); border-color: var(--control-line); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

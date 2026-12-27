@@ -1,0 +1,161 @@
+.talk-visual-chart,
+.talk-visual-controls {
+  min-inline-size: 0;
+  margin: .8rem 0;
+  border: 1px solid var(--line, #38333f);
+  border-radius: var(--radius-card, 8px);
+  background: var(--paper, #191920);
+  color: var(--ink, #f4f1f5);
+}
+
+.talk-visual-plot {
+  overflow-x: auto;
+  border-radius: inherit;
+}
+
+.talk-visual-plot svg {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 27rem;
+  block-size: auto;
+}
+
+.talk-visual-plot svg [data-tone='surface'] { fill: var(--paper, #191920); }
+.talk-visual-plot svg [data-tone='ink'] { fill: var(--ink, #f4f1f5); }
+.talk-visual-plot svg [data-tone='muted'] { fill: var(--muted, #b7afbf); }
+.talk-visual-plot svg [data-tone='axis'] { stroke: var(--control-line, #787080); }
+.talk-visual-plot svg [data-tone='grid'] { stroke: var(--line, #38333f); }
+
+:root[data-theme='light'] .talk-visual-plot [data-series='0'] { color: #245c9a; }
+:root[data-theme='light'] .talk-visual-plot [data-series='1'] { color: #076447; }
+:root[data-theme='light'] .talk-visual-plot [data-series='2'] { color: #a50f62; }
+:root[data-theme='light'] .talk-visual-plot [data-series='3'] { color: #87540e; }
+:root[data-theme='light'] .talk-visual-plot [data-series='4'] { color: #7443a1; }
+:root[data-theme='light'] .talk-visual-plot [data-series='5'] { color: #a73325; }
+
+.talk-visual-chart[data-selectable] .talk-visual-mark { cursor: pointer; }
+.talk-visual-mark:is(.is-hovered, .is-selected) { stroke: var(--ink, #f4f1f5); }
+.talk-visual-mark:is(.is-hovered, .is-selected):is(circle) { stroke-opacity: .32; }
+.talk-visual-mark.is-selected:is(circle) { stroke-opacity: .65; }
+.talk-visual-mark:is(.is-hovered, .is-selected):is(rect) { stroke-width: 1.5; }
+
+.talk-visual-chart .talk-visual-reading {
+  margin: 0 .75rem .15rem;
+  min-block-size: 1.45em;
+  color: var(--muted, #b7afbf);
+  font-size: .86em;
+  overflow-wrap: anywhere;
+}
+
+.talk-visual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  padding: 0 .75rem .65rem;
+}
+
+.talk-visual-button {
+  padding: .22rem .55rem;
+  border: 1px solid var(--control-line, #787080);
+  border-radius: var(--radius-control, 6px);
+  background: var(--raised, #24212c);
+  color: var(--ink, #f4f1f5);
+  font: inherit;
+  font-size: .86em;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.talk-visual-button:hover:enabled,
+.talk-visual-button[aria-pressed='true'] {
+  border-color: var(--accent, #ff3b92);
+  background: var(--highlight, #382636);
+}
+
+.talk-visual-button:disabled { opacity: .5; cursor: default; }
+
+.talk-visual-data {
+  padding: .45rem .75rem;
+  border-block-start: 1px solid var(--line, #38333f);
+  font-size: .9em;
+}
+
+.talk-visual-data summary { cursor: pointer; }
+
+.talk-visual-table {
+  max-block-size: 18rem;
+  overflow: auto;
+  margin-block-start: .35rem;
+}
+
+.talk-visual-table table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.talk-visual-table th,
+.talk-visual-table td {
+  padding: .3rem .45rem;
+  border-block-end: 1px solid var(--line, #38333f);
+  text-align: start;
+}
+
+.talk-visual-table th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--paper, #191920);
+}
+
+.talk-visual-controls { padding: .75rem; }
+.talk-visual-controls .talk-visual-heading { margin: 0 0 .6rem; font-size: 1em; }
+.talk-visual-controls .talk-visual-chart { margin: .65rem 0 0; }
+
+.talk-visual-fields,
+.talk-visual-outputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .6rem .8rem;
+}
+
+.talk-visual-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem .55rem;
+  font-size: .88em;
+}
+
+.talk-visual-field-name { grid-column: 1 / -1; }
+.talk-visual-field:has(input[type='checkbox']) .talk-visual-field-name { grid-column: auto; }
+.talk-visual-field :is(input, select) { min-inline-size: 0; accent-color: var(--accent, #ff3b92); }
+.talk-visual-field :is(input[type='number'], select) {
+  grid-column: 1 / -1;
+  padding: .28rem .4rem;
+  border: 1px solid var(--control-line, #787080);
+  border-radius: var(--radius-control, 6px);
+  background: var(--field, #101015);
+  color: var(--ink, #f4f1f5);
+  font: inherit;
+}
+
+.talk-visual-field input[aria-invalid='true'] { border-color: var(--danger, #ff6978); }
+.talk-visual-range-value { color: var(--muted, #b7afbf); font-variant-numeric: tabular-nums; }
+.talk-visual-outputs { margin: .65rem 0 0; }
+.talk-visual-outputs > div {
+  padding: .35rem .55rem;
+  border-radius: var(--radius-control, 6px);
+  background: var(--raised, #24212c);
+}
+.talk-visual-outputs dt { color: var(--muted, #b7afbf); font-size: .85em; }
+.talk-visual-outputs dd { margin: 0; font-variant-numeric: tabular-nums; }
+.talk-visual-error { color: var(--warning, #ffc46b); }
+
+.talk-visual-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

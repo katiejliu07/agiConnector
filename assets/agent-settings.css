@@ -1,0 +1,15 @@
+.agent-settings-dialog { width: min(380px, calc(100vw - 28px)); padding: 22px; border: 1px solid var(--line); border-radius: var(--radius-dialog); background: var(--paper); color: var(--ink); }
+.agent-settings-dialog::backdrop { background: var(--scrim); }
+.agent-settings-form { display: grid; gap: 16px; }
+.agent-settings-form header { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.agent-settings-form h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.agent-settings-provider { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.agent-settings-form label { display: grid; gap: 7px; font-size: 13px; }
+.agent-settings-form select { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--raised); color: var(--ink); font: inherit; }
+.agent-settings-form footer { display: flex; gap: 10px; justify-content: space-between; }
+.agent-settings-form button { min-height: 36px; padding: 7px 11px; border: 1px solid var(--control-line); border-radius: var(--radius-control); color: var(--ink); background: var(--raised); cursor: pointer; }
+.agent-settings-form [type="submit"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.agent-settings-form [data-close] { padding: 1px 9px; font-size: 22px; min-height: 30px; }
+.agent-settings-effect, .agent-settings-feedback { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.agent-settings-feedback { min-height: 18px; }
+.agent-settings-current { margin: 0; padding: 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }

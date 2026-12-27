@@ -1,0 +1,12 @@
+#local-launch-status { display: none; }
+:root[data-local-loading] body > :not(#local-launch-status) { visibility: hidden; }
+:root[data-local-loading] #local-launch-status {
+  display: block;
+  position: fixed;
+  inset: 0;
+  text-align: center;
+  align-content: center;
+  padding: 2rem;
+  z-index: 1000;
+}
+#local-account-key-form input { margin-right: .5rem; }

@@ -1,0 +1,26 @@
+.agent-telemetry[data-state="working"] { --agent-status: var(--info); }
+.worker-session-view {
+  position: absolute;
+  inset: calc(var(--pane-top) + 25px) 12px 12px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.worker-session-heading { margin: 0; padding: 4px 0 10px; color: var(--muted); font-size: 12px; }
+.worker-conversation { flex: 1; min-height: 48px; overflow: auto; padding: 4px 8px 12px 0; overscroll-behavior: contain; }
+.worker-chat-entry { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.worker-chat-role { display: block; margin-bottom: 5px; color: var(--accent-soft); font-size: 11px; font-weight: 600; }
+.worker-chat-text { font: 13px/1.6 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.worker-chat-activity { color: var(--muted); }
+.worker-chat-activity .worker-chat-text { font: 11px/1.5 var(--font-data); }
+.worker-conversation-empty { color: var(--muted); font-size: 13px; }
+.worker-message-form { flex: none; padding-top: 10px; border-top: 1px solid var(--line); }
+.worker-message-label { display: block; color: var(--muted); font-size: 11px; }
+.worker-message-label textarea { display: block; width: 100%; min-height: 60px; max-height: 190px; margin-top: 6px; resize: vertical; color: var(--ink); background: var(--paper); border: 1px solid var(--control-line); border-radius: var(--radius-control); padding: 10px; font: 13px/1.5 var(--font-ui); }
+.worker-message-actions { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding-top: 7px; }
+.worker-message-actions span { color: var(--muted); font-size: 10px; }
+.worker-send-button { flex: none; min-width: 64px; padding: 7px 14px; border: 0; border-radius: var(--radius-control); background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+.worker-send-button:disabled { opacity: .5; cursor: default; }
+.worker-message-feedback { min-height: 16px; margin: 6px 0 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+@media (max-height: 500px) { .worker-message-label textarea { min-height: 44px; max-height: 90px; } }

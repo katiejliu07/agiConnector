@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="en" data-local-loading>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A collaborative drawing board for Lambda Institute.">
+  <meta name="theme-color" content="#101015">
+  <title>Board · AGI Connector</title>
+  <link rel="stylesheet" href="/board/assets/board.css">
+  <link rel="stylesheet" href="/board/assets/worker-view.css">
+  <link rel="stylesheet" href="/board/assets/agent-settings.css">
+  <link rel="stylesheet" href="/board/assets/talk.css">
+  <link rel="stylesheet" href="/board/assets/talk-dots.css?v=dot-fork-20261223">
+  <link rel="stylesheet" href="/board/assets/talk-people.css?v=talk-controls">
+  <link rel="stylesheet" href="/board/assets/talk-rich-text.css">
+  <link rel="stylesheet" href="/board/assets/talk-artifacts.css">
+  <link rel="stylesheet" href="/board/assets/talk-visuals.css">
+  <link rel="stylesheet" href="/board/assets/talk-code.css">
+  <link rel="stylesheet" href="/board/assets/controller.css">
+  <link rel="stylesheet" href="/board/assets/web-dev.css?v=live-preview-restore">
+  <link rel="stylesheet" href="/board/assets/board-web-design.css?v=studio-comments">
+  <link rel="stylesheet" href="/board/assets/design-skills.css?v=integrations-overview">
+  <link rel="stylesheet" href="/board/assets/submissions-db.css?v=integrations">
+  <link rel="stylesheet" href="/board/assets/local-board.css">
+  <script type="module" src="/board/assets/local-entry.mjs"></script>
+</head>
+<body>
+  <p id="local-launch-status" role="status">Opening the local Board…</p>
+  <nav class="view-tabs" id="view-tabs" role="tablist" aria-label="Workspace views">
+    <button id="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="canvas-view">Dashboard</button>
+    <button id="terminal-tab" type="button" role="tab" aria-selected="false" aria-controls="terminal-view" tabindex="-1">Terminal</button>
+    <button id="talk-tab" type="button" role="tab" aria-selected="false" aria-controls="talk-view" tabindex="-1">Talk</button>
+    <button id="web-dev-tab" type="button" role="tab" aria-selected="false" aria-controls="web-preview-view" tabindex="-1" disabled>Web Dev</button>
+    <button id="integrations-tab" type="button" role="tab" aria-selected="false" aria-controls="integrations-view" tabindex="-1" hidden>Integrations</button>
+  </nav>
+  <div class="terminal-layout-picker" id="terminal-layout-picker" hidden>
+    <button type="button" class="button secondary" id="local-shell">Local shell</button>
+    <button class="chrome-button" type="button" id="terminal-layout" aria-label="Terminal layout" aria-controls="terminal-layout-options" aria-expanded="false"></button>
+    <div class="terminal-layout-options" id="terminal-layout-options" role="group" aria-label="Terminal layouts" hidden></div>
+  </div>
+  <button class="chrome-button theme-toggle controller-toggle" type="button" id="open-controller"
+    aria-label="Connect a terminal" title="Connect a terminal" aria-haspopup="dialog" aria-expanded="false" aria-controls="controller-dialog">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m5 8 4 4-4 4m7 0h7"/><path d="M3 4h18v16H3z" opacity=".42"/>
+    </svg>
+  </button>
+  <button class="chrome-button theme-toggle controller-toggle" type="button" id="open-shared-controller"
+    aria-label="Shared Board Controller" title="Shared Board Controller" aria-haspopup="dialog"
+    aria-expanded="false" aria-controls="controller-dialog" hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m5 8 4 4-4 4m7 0h7"/><path d="M3 4h18v16H3z" opacity=".42"/>
+    </svg>
+  </button>
+  <button class="chrome-button theme-toggle" type="button" id="switch-theme" aria-label="Switch to light theme">
+    <svg class="theme-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"></path></svg>
+    <svg class="theme-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.2A8.4 8.4 0 0 1 8.8 4 8.6 8.6 0 1 0 20 15.2Z"></path></svg>
+  </button>
+  <button class="chrome-button boards-toggle" type="button" id="show-boards" aria-label="Open boards"
+    aria-haspopup="dialog" aria-expanded="false" aria-controls="boards-drawer">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+  </button>
+  <main id="canvas-view" class="canvas-view" role="tabpanel" aria-labelledby="dashboard-tab">
+    <svg id="canvas-stage" aria-label="Vector drawing surface" tabindex="0" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="canvas-grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.85"></circle></pattern>
+        <marker id="arrow-tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0L7 3.5L0 7Z" fill="context-stroke"></path></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#canvas-grid)"></rect>
+      <g id="canvas-world"><g id="canvas-items"></g><g id="canvas-draft" pointer-events="none"></g></g>
+      <g id="canvas-overlay" pointer-events="none"></g>
+      <g id="canvas-peers" pointer-events="none"></g>
+    </svg>
+
+    <h1 id="workspace-name" class="sr-only">Board</h1>
+    <p id="shared-workspace-label" hidden>Shared board</p>
+    <div id="workspace-access" class="workspace-access" hidden>
+      <h2 id="workspace-access-title">Boards</h2>
+      <p id="workspace-access-message" role="status"></p>
+      <a class="button primary" id="workspace-sign-in">Sign in with Google</a>
+      <button type="button" class="button secondary" id="workspace-retry" hidden>Refresh access</button>
+    </div>
+    <div class="tool-dock" id="tool-dock" data-edge="left">
+      <button class="chrome-button active-tool" id="active-tool" type="button" aria-label="Choose tool" aria-describedby="dock-instructions" aria-expanded="false" aria-controls="tool-palette dock-actions">
+        <span id="active-tool-icon"></span><span class="chooser-chevron" aria-hidden="true">›</span>
+      </button>
+      <div class="tool-palette dock-track dock-leading" id="tool-palette" role="group" aria-label="Drawing tools" hidden>
+        <button class="chrome-button" type="button" data-tool="select" aria-label="Select" aria-keyshortcuts="V"></button>
+        <button class="chrome-button" type="button" data-tool="lasso" aria-label="Lasso" aria-keyshortcuts="L"></button>
+        <button class="chrome-button" type="button" data-tool="pan" aria-label="Pan" aria-keyshortcuts="H Space"></button>
+        <button class="chrome-button" type="button" data-tool="pen" aria-label="Pen" aria-keyshortcuts="P"></button>
+        <button class="chrome-button" type="button" data-tool="eraser" aria-label="Eraser" aria-keyshortcuts="E"></button>
+        <button class="chrome-button" type="button" data-tool="box" aria-label="Box" aria-keyshortcuts="B"></button>
+      </div>
+      <div id="dock-actions" class="dock-actions dock-track dock-trailing" role="group" aria-label="More tools, settings and history" hidden>
+        <button class="chrome-button" type="button" data-tool="ellipse" aria-label="Ellipse" aria-keyshortcuts="O"></button>
+        <button class="chrome-button" type="button" data-tool="arrow" aria-label="Arrow" aria-keyshortcuts="A"></button>
+        <button class="chrome-button" type="button" data-tool="text" aria-label="Text" aria-keyshortcuts="T"></button>
+        <span class="dock-divider" aria-hidden="true"></span>
+        <button class="chrome-button" type="button" id="board-menu-button" aria-label="Board options" aria-expanded="false" aria-controls="board-menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 12h.01m7 0h.01m7 0h.01"></path></svg>
+        </button>
+        <button class="chrome-button" type="button" id="tool-settings" aria-label="Tool settings"><span class="tool-color"></span></button>
+        <button class="chrome-button" id="undo-edit" type="button" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 5 10l4 4m-4-4h9a4 4 0 1 1 0 8h-3"></path></svg>
+        </button>
+        <button class="chrome-button" id="redo-edit" type="button" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z" disabled>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6 4 4-4 4m4-4h-9a4 4 0 1 0 0 8h3"></path></svg>
+        </button>
+      </div>
+    </div>
+    <div id="board-menu" class="floating-menu" hidden>
+      <button type="button" id="edit-workspace">Rename board</button>
+      <button type="button" id="add-item">Add card or note</button>
+      <button type="button" id="manage-types">Custom types</button>
+      <button type="button" id="share-board"><span id="share-label">Copy board link</span></button>
+      <label class="dock-position-control" for="dock-position">Toolbar position
+        <select id="dock-position">
+          <option value="top">Top</option>
+          <option value="left" selected>Left</option>
+          <option value="right">Right</option>
+          <option value="bottom">Bottom</option>
+        </select>
+      </label>
+      <button type="button" id="full-screen">Enter full screen</button>
+      <p id="save-state" role="status" hidden></p>
+    </div>
+    <span id="dock-instructions" class="sr-only">Drag to dock on any edge, or choose a toolbar position from the Board menu.</span>
+    <span id="dock-announcement" class="sr-only" role="status"></span>
+    <div id="dock-target" class="dock-target" aria-hidden="true" hidden></div>
+
+    <div id="selection-count" class="sr-only" aria-live="polite"></div>
+    <div class="canvas-zoom" aria-label="Canvas zoom">
+      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <button id="canvas-zoom" type="button" aria-label="Reset zoom">100%</button>
+      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button id="fit-canvas" type="button" title="Fit drawing (F)">Fit</button>
+    </div>
+  </main>
+
+  <section class="terminal-view" id="terminal-view" role="tabpanel" aria-labelledby="terminal-tab" hidden>
+    <p id="web-dev-terminal-policy" class="web-dev-terminal-policy" hidden>Website changes go to Live Preview. Lambda Institute owns Design Studio and the Board controls. To publish, use Board or send <code>deploy live preview</code> in Talk.</p>
+    <div class="terminal-panes" id="terminal-panes"></div>
+  </section>
+
+  <section class="talk-view" id="talk-view" role="tabpanel" aria-labelledby="talk-tab" hidden>
+    <h1 class="sr-only">Talk</h1>
+  </section>
+
+  <section id="web-preview-view" role="tabpanel" aria-labelledby="web-dev-tab" hidden>
+    <header class="web-dev-toolbar">
+      <div class="web-dev-controls" role="group" aria-label="Preview controls">
+        <div class="web-dev-address">
+          <span id="web-dev-no-build" class="web-dev-build">No builds yet</span>
+          <a id="web-dev-open-preview" class="web-dev-url" aria-label="Open preview in a new tab" target="_blank" rel="noopener noreferrer" hidden>
+            <span id="web-dev-url-text"></span>
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m-1-5-7 7m6 0v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5"/></svg>
+          </a>
+          <div id="web-dev-preview-access" class="web-dev-toggle web-dev-access" role="group" aria-label="Preview access" hidden>
+            <button type="button" data-visibility="invited" aria-label="Locked" title="Locked preview" aria-pressed="true">
+              <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 1 1 8 0v3"/></svg>
+              <span>Locked</span>
+            </button>
+            <button type="button" data-visibility="link" aria-label="Link sharing" title="Link sharing" aria-pressed="false">
+              <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 13 4-4m-6.5 2.5-2 2a4 4 0 1 0 5.7 5.7l2-2m3.3-4.7 2-2a4 4 0 1 0-5.7-5.7l-2 2"/></svg>
+              <span>Link share</span>
+            </button>
+          </div>
+        </div>
+        <div id="web-dev-sizes" class="web-dev-toggle web-dev-sizes" role="group" aria-label="Preview size">
+          <button type="button" data-size="desktop" aria-pressed="true" aria-label="Desktop" title="Desktop">
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+          </button>
+          <button type="button" data-size="tablet" aria-pressed="false" aria-label="Tablet" title="Tablet">
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M11 18h2"/></svg>
+          </button>
+          <button type="button" data-size="phone" aria-pressed="false" aria-label="Phone" title="Phone">
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="18" rx="2"/><path d="M11 18h2"/></svg>
+          </button>
+        </div>
+        <select id="web-dev-page" class="web-dev-page-select" aria-label="Preview page" title="Preview page" hidden>
+          <option value="/">/</option>
+        </select>
+        <select id="web-dev-preview-as" class="web-dev-page-select web-dev-role-select" aria-label="Preview as" title="Preview as a demo user" hidden>
+          <option value="guest">Guest</option>
+          <option value="applicant">Demo Applicant</option>
+          <option value="admin">Demo Admin</option>
+        </select>
+        <div class="web-dev-icon-actions">
+          <button type="button" id="web-dev-reload" class="button secondary web-dev-icon-button" aria-label="Refresh" title="Refresh">
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v5h-5M4 20v-5h5m-4.4-4A8 8 0 0 1 18 6l2 3M4 15l2 3a8 8 0 0 0 13.4-5"/></svg>
+          </button>
+          <button type="button" id="web-dev-history-open" class="button secondary web-dev-icon-button" aria-label="History" title="History">
+            <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5m-4.7 0a8.5 8.5 0 1 1 1.2 7M12 7v5l3 2"/></svg>
+          </button>
+        </div>
+        <button type="button" id="web-dev-connections-open" class="button secondary web-dev-label-button" aria-label="Integrations" title="Integrations">
+          <svg class="web-dev-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 14l4 4m-1-7 5-5m-2 7 5-5m-5 7-4-4a2 2 0 0 0-3 0l-2 2 6 6 2-2a2 2 0 0 0 0-3M5 16l-2 2"/></svg>
+          <span>Integrations</span>
+        </button>
+      </div>
+      <div class="web-dev-release-actions">
+        <button type="button" id="web-dev-restore" class="button primary" hidden>Restore</button>
+        <button type="button" id="web-dev-publish" class="button primary" disabled>Publish</button>
+      </div>
+    </header>
+    <p id="web-dev-status" class="web-dev-status" role="status"></p>
+    <div id="web-dev-viewport" class="web-dev-viewport" data-size="desktop">
+      <div id="web-dev-start" class="web-dev-start">
+        <h2>Start with a website request</h2>
+        <p>Describe the site in Talk. The first local build will appear here.</p>
+      </div>
+      <iframe id="web-dev-frame" class="web-dev-frame" title="Website preview" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" hidden></iframe>
+    </div>
+  </section>
+
+  <section id="integrations-view" class="devices-view" role="tabpanel" aria-labelledby="integrations-tab" hidden>
+    <div class="devices-content" id="integrations-overview">
+      <h2>Integrations</h2>
+      <button class="button primary submissions-db-launch" id="integrations-open-db" type="button" aria-controls="submissions-db-view" hidden>
+        View database <span aria-hidden="true">→</span>
+      </button>
+      <div class="shared-integrations-overview">
+        <section class="board-integration-card" id="shared-people" hidden aria-labelledby="shared-people-title">
+          <div class="board-people-heading">
+            <h3 id="shared-people-title">People</h3>
+            <button class="button primary" type="button" id="shared-add-person" hidden>Add person</button>
+          </div>
+          <ul class="board-people-list" id="shared-member-list"></ul>
+        </section>
+        <section class="board-integration-card" id="shared-provider" hidden>
+          <h3>AI Accounts</h3>
+          <div class="board-integration-actions">
+            <button class="button secondary" type="button" id="shared-chatgpt-connect">Connect ChatGPT</button>
+            <button class="button secondary" type="button" id="shared-claude-connect"><img class="board-claude-mark" src="/board/assets/talk-usage-claude.svg" alt="">Connect Claude</button>
+          </div>
+          <ul class="board-claude-accounts" aria-label="ChatGPT account">
+            <li id="shared-chatgpt-account" hidden><span id="shared-chatgpt-status"></span>
+              <button type="button" class="button secondary board-account-unlink" id="shared-chatgpt-unlink"
+                aria-label="Unlink ChatGPT" title="Unlink ChatGPT">&#215;</button>
+            </li>
+          </ul>
+          <p id="shared-account-unlink-status" role="status"></p>
+          <ul class="board-claude-accounts" id="shared-claude-accounts" aria-label="Claude accounts" hidden></ul>
+        </section>
+        <div class="board-connection-grid" id="shared-remote-connections" hidden>
+          <section class="board-integration-card" id="shared-driver-row" aria-labelledby="shared-driver-title">
+            <header class="board-connection-heading">
+              <h3 id="shared-driver-title">Website / Developer Driver</h3>
+              <span class="connection-state" id="shared-driver-state">Checking?</span>
+            </header>
+            <p class="connection-help">Click Copy and paste the command into a terminal with SSH to connect.</p>
+            <dl class="connection-metrics">
+              <div><dt>CPU</dt><dd id="shared-driver-cpu">?</dd></div>
+              <div><dt>RAM</dt><dd id="shared-driver-ram">?</dd></div>
+              <div><dt>Storage used</dt><dd id="shared-driver-disk">?</dd></div>
+            </dl>
+            <button type="button" class="button secondary" id="shared-copy-ssh">Copy SSH remote access</button>
+          </section>
+          <section class="board-integration-card" id="shared-storage-row" aria-labelledby="shared-storage-title">
+            <header class="board-connection-heading">
+              <h3 id="shared-storage-title">Storage server</h3>
+              <span class="connection-state" id="shared-storage-state">Checking?</span>
+            </header>
+            <p class="connection-help">Click Copy and paste the command into a terminal with SSH to connect.</p>
+            <dl class="connection-metrics">
+              <div><dt>Storage used</dt><dd id="shared-storage-used">?</dd></div>
+            </dl>
+            <button type="button" class="button secondary" id="shared-storage-copy">Copy SSH remote access</button>
+          </section>
+        </div>
+        <section class="board-integration-card" id="shared-website-row" hidden>
+          <h3>Website</h3>
+          <a class="button secondary" id="shared-open-site" target="_blank" rel="noopener noreferrer">Live website</a>
+          <button type="button" class="button secondary" id="shared-open-domain" aria-haspopup="dialog" hidden>Website connection settings</button>
+        </section>
+        <section class="board-integration-card" id="shared-website-preview" hidden>
+          <h3>Web Preview</h3>
+          <div class="board-integration-actions">
+            <div class="web-dev-preview-access" id="shared-preview-access" role="group" aria-label="Preview access">
+              <button type="button" data-visibility="invited" aria-pressed="true">Private</button>
+              <button type="button" data-visibility="link" aria-pressed="false">Share by link</button>
+            </div>
+            <a class="button secondary" id="shared-open-preview" target="_blank" rel="noopener noreferrer">Open preview</a>
+            <button type="button" class="button secondary" id="shared-web-dev-toggle" hidden>Disable Web Dev</button>
+          </div>
+        </section>
+        <section class="design-skills" id="shared-design-skills-panel" aria-labelledby="shared-design-skills-panel-title" hidden></section>
+        <section class="board-integration-card" id="shared-driver-setup" hidden>
+          <h3>Link a Linux driver</h3>
+          <button type="button" class="button secondary" id="shared-generate">Generate install command</button>
+          <textarea id="shared-install" aria-label="Linux driver install command" readonly hidden></textarea>
+          <button type="button" class="button secondary" id="shared-copy-install" hidden>Copy install command</button>
+        </section>
+      </div>
+    </div>
+    <section id="submissions-db-view" class="submissions-db-view" aria-labelledby="submissions-db-title" hidden>
+      <button class="button secondary submissions-db-back" type="button" data-db-back>Back to Integrations</button>
+      <div class="submissions-db-shell">
+        <header class="submissions-db-toolbar">
+          <h2 id="submissions-db-title" tabindex="-1">Submissions DB</h2>
+          <span class="submissions-db-location">W3 storage · SSH</span>
+          <div class="submissions-db-actions">
+            <button class="button secondary" type="button" data-db-up disabled>Up</button>
+            <button class="button secondary" type="button" data-db-refresh>Refresh</button>
+          </div>
+        </header>
+        <nav class="submissions-db-breadcrumb" aria-label="Current submission folder" data-db-path></nav>
+        <div class="submissions-db-panes">
+          <nav class="submissions-db-tree" aria-label="Submission folders" data-db-tree></nav>
+          <div class="submissions-db-list">
+            <table aria-label="Submission folder contents">
+              <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Size</th><th scope="col">Modified</th></tr></thead>
+              <tbody data-db-files></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="submissions-db-status" data-db-status role="status"></p>
+        <section class="submissions-db-inspector" aria-label="Selected submission file" data-db-inspector hidden>
+          <header class="submissions-db-file-header">
+            <div data-db-file-summary></div>
+            <button class="button secondary" type="button" data-db-close>Close</button>
+          </header>
+          <pre></pre>
+        </section>
+      </div>
+    </section>
+  </section>
+
+  <dialog id="shared-talk-connections" class="web-dev-dialog" aria-labelledby="shared-talk-connections-title">
+    <h2 id="shared-talk-connections-title">Talk connection settings</h2>
+    <form id="shared-domain-form">
+      <label>Website hostname<input name="hostname" maxlength="253" placeholder="example.com" autocomplete="off" spellcheck="false" required></label>
+      <p id="shared-domain-record"></p>
+      <p>In GoDaddy DNS, use <strong>@</strong> for the root domain or the prefix for a subdomain. To add <strong>www</strong> to a root-domain setup, point its CNAME at <strong>@</strong>.</p>
+      <p>Share the hostname in Talk for Caddy setup. Once HTTPS works, verify the hostname here to use it for publishing.</p>
+      <div class="board-integration-actions">
+        <button class="button secondary" type="button" id="shared-copy-dns" disabled>Copy DNS instructions</button>
+        <a class="button secondary" href="https://www.godaddy.com/help/add-an-a-record-19238" target="_blank" rel="noopener noreferrer">GoDaddy DNS help</a>
+        <button class="button primary" type="submit" id="shared-verify-domain" hidden>Verify and use as live address</button>
+      </div>
+      <p id="shared-domain-status" role="status"></p>
+    </form>
+    <form method="dialog" class="form-actions"><button class="button secondary">Done</button></form>
+  </dialog>
+
+  <dialog id="shared-board-sharing" aria-labelledby="shared-board-sharing-title">
+    <h2 id="shared-board-sharing-title">Add person</h2>
+    <button class="button secondary" type="button" id="shared-copy-board">Copy Board link</button>
+    <form id="shared-invite-form">
+      <label>Email<input name="email" type="email" maxlength="254" required></label>
+      <label>Permissions<select name="role"><option value="developer">Developer</option><option value="admin">Admin</option></select></label>
+      <button class="button primary">Add person</button>
+    </form>
+    <form method="dialog" class="form-actions"><button class="button secondary">Done</button></form>
+  </dialog>
+
+  <dialog id="web-dev-focus" class="web-dev-dialog" aria-labelledby="web-dev-focus-title">
+    <h2 id="web-dev-focus-title">Focus this board on web development?</h2>
+    <p id="web-dev-focus-summary">This board will get a website workspace, a private preview, release history, and its own integrations. Talk and its agents will use the website workflow.</p>
+    <form method="dialog" class="web-dev-dialog-actions">
+      <button class="button secondary">Cancel</button>
+      <button type="button" id="web-dev-enable" class="button primary">Enable Web Dev</button>
+    </form>
+  </dialog>
+  <dialog id="web-dev-history" class="web-dev-dialog" aria-labelledby="web-dev-history-title">
+    <h2 id="web-dev-history-title">Preview history</h2>
+    <p id="web-dev-no-history">Save a local build to start the release history.</p>
+    <ul id="web-dev-history-list" class="web-dev-history-list"></ul>
+    <h3 id="web-dev-published-heading" hidden>Published versions</h3>
+    <ol id="web-dev-published-list" class="web-dev-published-list"></ol>
+    <form method="dialog" class="web-dev-dialog-actions"><button class="button secondary">Done</button></form>
+  </dialog>
+  <dialog id="web-dev-connections" class="web-dev-dialog" aria-labelledby="web-dev-connections-title">
+    <h2 id="web-dev-connections-title">Integrations</h2>
+    <p id="web-dev-connection-summary"></p>
+    <form id="web-dev-supabase-form">
+      <label>Supabase project URL<input name="url" type="url" placeholder="https://project.supabase.co" required></label>
+      <label>Publishable key<input name="key" type="password" autocomplete="off" placeholder="sb_publishable_…" required></label>
+      <p>The connection applies to new releases on this board. Use a browser-safe publishable or anon key.</p>
+      <div class="web-dev-dialog-actions">
+        <button type="button" id="web-dev-disconnect" class="button secondary" hidden>Disconnect</button>
+        <button type="submit" class="button primary">Save connection</button>
+      </div>
+    </form>
+    <form method="dialog" class="web-dev-dialog-actions">
+      <button type="button" id="web-dev-disable-open" class="button secondary">Disable Web Dev</button>
+      <button class="button secondary">Close</button>
+    </form>
+  </dialog>
+  <dialog id="web-dev-disable-dialog" class="web-dev-dialog" aria-labelledby="web-dev-disable-title">
+    <h2 id="web-dev-disable-title">Disable Web Dev for this board?</h2>
+    <p>Live Preview and the website workflow in Talk, Terminal, and Controller will turn off. Saved builds and build history will be available when you enable Web Dev again.</p>
+    <form method="dialog" class="web-dev-dialog-actions">
+      <button class="button secondary">Cancel</button>
+      <button type="button" id="web-dev-disable" class="button primary">Disable Web Dev</button>
+    </form>
+  </dialog>
+  <dialog id="web-dev-publish-dialog" class="web-dev-dialog" aria-labelledby="web-dev-publish-title">
+    <h2 id="web-dev-publish-title">Publish this version?</h2>
+    <p id="web-dev-publish-label"></p>
+    <a id="web-dev-publish-destination" target="_blank" rel="noopener noreferrer" hidden></a>
+    <p>Anyone with the live link can open this build.</p>
+    <form method="dialog" class="web-dev-dialog-actions">
+      <button class="button secondary">Cancel</button>
+      <button type="button" id="web-dev-confirm-publish" class="button primary">Publish</button>
+    </form>
+  </dialog>
+
+  <section class="devices-view" id="devices-view" aria-labelledby="devices-heading" tabindex="-1" hidden>
+    <div class="devices-content">
+      <h1 id="devices-heading" class="sr-only">Devices</h1>
+      <div class="plugin-row">
+        <div class="plugin-row-text"><strong>Main driver</strong><p id="devices-scope">Paired devices are available on all your Boards.</p></div>
+        <button class="button primary" id="driver-connect" type="button" aria-controls="driver-pair" aria-expanded="false">Connect additional device</button>
+      </div>
+      <form id="driver-pair" class="account-login" hidden>
+        <div id="driver-enroll-fields">
+          <label>Device name<input name="name" maxlength="60" required placeholder="My laptop"></label>
+          <label>Operating system
+            <select name="platform">
+              <option value="windows">Windows</option>
+              <option value="macos" selected>macOS</option>
+              <option value="linux">Linux</option>
+            </select>
+          </label>
+          <button class="button secondary" type="submit">Create setup command</button>
+        </div>
+        <div id="driver-setup" hidden>
+          <p id="driver-setup-instructions"></p>
+          <p id="driver-setup-access"></p>
+          <label>Setup command<input id="driver-command" readonly autocomplete="off" spellcheck="false"></label>
+          <button class="button secondary" id="driver-copy" type="button">Copy command</button>
+        </div>
+      </form>
+      <p id="driver-status" role="status"></p>
+      <div class="plugin-list" id="drivers-list" aria-label="Additional devices"></div>
+      <section id="driver-control" class="account-login" aria-labelledby="driver-name" hidden>
+        <header class="account-login-header">
+          <h3 id="driver-name"></h3>
+          <button class="button secondary" id="driver-close" type="button">Close device controls</button>
+        </header>
+        <form id="driver-search">
+          <label>Find files by name<input name="query" maxlength="200" required></label>
+          <label>Path relative to home folder<input name="path" maxlength="2048" placeholder="."></label>
+          <button class="button secondary" type="submit">Search files</button>
+        </form>
+        <div id="driver-results" class="plugin-list" aria-label="Device files"></div>
+        <div class="plugin-actions">
+          <button class="button secondary" id="driver-terminal-open" type="button">Open terminal</button>
+          <button class="button secondary" id="driver-terminal-close" type="button" hidden>Close terminal</button>
+          <button class="button secondary" id="driver-screen" type="button">View Mac screen</button>
+        </div>
+        <div id="driver-terminal" class="account-terminal" aria-label="Device terminal" hidden></div>
+        <section id="driver-desktop" class="account-login" aria-label="Mac desktop" hidden>
+          <p>To click on the Mac, select a point on its screen below.</p>
+          <img id="driver-screen-image" alt="Mac main display" style="width:100%;height:auto;display:block">
+          <form id="driver-type">
+            <label>Type on the Mac<input name="text" maxlength="4000" required></label>
+            <button class="button secondary" type="submit">Send text</button>
+          </form>
+          <form id="driver-keys">
+            <label>Key<select name="key"><option>Enter</option><option>Tab</option><option>Escape</option><option>Backspace</option><option>Up</option><option>Down</option><option>Left</option><option>Right</option><option>Command+A</option><option>Command+L</option></select></label>
+            <button class="button secondary" type="submit">Press key</button>
+          </form>
+        </section>
+      </section>
+    </div>
+  </section>
+
+  <dialog id="boards-drawer" class="boards-drawer" aria-labelledby="boards-title">
+    <header class="boards-header">
+      <h2 id="boards-title">Boards</h2>
+      <button class="chrome-button" type="button" data-dismiss="boards-drawer" aria-label="Close boards">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+      </button>
+    </header>
+    <button class="button secondary new-board" type="button" id="add-workspace" autofocus>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+      New board
+    </button>
+    <div class="board-search">
+      <label class="sr-only" for="board-query">Search boards</label>
+      <input id="board-query" type="search" placeholder="Search boards" maxlength="160" autocomplete="off">
+      <div class="search-modes" role="group" aria-label="Search mode">
+        <button type="button" data-search="keyword" aria-pressed="true">Keyword</button>
+        <button type="button" data-search="context" aria-pressed="false">AI context</button>
+      </div>
+    </div>
+    <p id="board-search-status" role="status" hidden></p>
+    <nav id="workspaces" aria-label="Saved boards"></nav>
+    <footer class="boards-footer">
+      <button class="chrome-button" id="open-multiagent-settings" type="button" aria-label="Multiagent settings" title="Multiagent settings"
+        aria-haspopup="dialog" aria-controls="multiagent-settings">
+        <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="3.5" width="6" height="5.5" rx="1.2"></rect><path d="M12 9v4m-6 3v-3h12v3"></path><rect x="3.5" y="16" width="5" height="5" rx="1"></rect><rect x="15.5" y="16" width="5" height="5" rx="1"></rect>
+        </svg>
+      </button>
+      <button class="chrome-button" id="open-devices" type="button" aria-label="Devices" title="Device pairing requires a hosted Board driver" aria-controls="devices-view" disabled>
+        <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 16H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1v3M10 16v4m-3 0h6"></path><rect x="15" y="10" width="6" height="11" rx="1.1"></rect><path d="M17.7 18.5h.6"></path>
+        </svg>
+      </button>
+      <a class="chrome-button" id="board-ssh-access" aria-disabled="true" aria-label="SSH access" title="SSH access requires a hosted Board driver">
+        <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m7 9 3 3-3 3m6 0h4"></path>
+        </svg>
+      </a>
+    </footer>
+    <div class="board-row-menu" id="board-row-menu" popover="auto" role="group" aria-label="Board actions">
+      <button type="button" id="rename-listed-board">Rename</button>
+      <button type="button" id="share-isolated-board" title="Hosted sharing requires a Board account service" disabled>Create shared Board…</button>
+      <button type="button" class="danger-text" id="delete-listed-board">Delete board</button>
+    </div>
+  </dialog>
+
+  <dialog class="multiagent-settings" id="multiagent-settings" aria-labelledby="multiagent-settings-title">
+    <header class="multiagent-header">
+      <div class="multiagent-heading">
+        <button class="chrome-button" type="button" data-dismiss="multiagent-settings" aria-label="Back to boards" autofocus>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"></path></svg>
+        </button>
+        <h2 id="multiagent-settings-title">Multiagent settings</h2>
+      </div>
+      <nav class="search-modes" role="tablist" aria-label="Multiagent settings views">
+        <button id="routing-tab" type="button" role="tab" aria-controls="routing-panel" aria-selected="true">Routing</button>
+        <button id="practices-tab" type="button" role="tab" aria-controls="practices-panel" aria-selected="false" tabindex="-1">Practices</button>
+        <button id="accounts-tab" type="button" role="tab" aria-controls="accounts-panel" aria-selected="false" tabindex="-1">Accounts</button>
+        <button id="plugins-tab" type="button" role="tab" aria-controls="plugins-panel" aria-selected="false" tabindex="-1" title="Plugins require a configured Board gateway" disabled>Plugins</button>
+      </nav>
+    </header>
+    <div class="multiagent-content">
+      <p class="settings-storage" id="settings-storage">Changes are saved in this browser.</p>
+      <section id="routing-panel" role="tabpanel" aria-labelledby="routing-tab">
+        <div class="routing-diagram" aria-label="Routing diagram">
+          <svg viewBox="0 0 640 270" preserveAspectRatio="none" aria-hidden="true">
+            <ellipse cx="210" cy="135" rx="197" ry="124" class="routing-codex"></ellipse>
+            <ellipse cx="430" cy="135" rx="197" ry="124" class="routing-claude"></ellipse>
+          </svg>
+          <div id="routing-groups"></div>
+        </div>
+        <form id="routing-form" aria-label="Routing defaults">
+          <fieldset>
+            <legend>Task routing</legend>
+            <div id="routing-rules" class="routing-fields"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Run defaults</legend>
+            <div id="routing-defaults" class="routing-fields"></div>
+          </fieldset>
+          <div class="form-actions">
+            <p id="routing-feedback" role="status"></p>
+            <button class="button primary" type="submit">Save defaults</button>
+          </div>
+        </form>
+      </section>
+      <section id="practices-panel" role="tabpanel" aria-labelledby="practices-tab" hidden>
+        <div class="practice-heading">
+          <button class="button secondary" id="add-practice" type="button">Add practice</button>
+        </div>
+        <div class="practice-layout">
+          <div id="practice-list" aria-label="Saved practices"></div>
+          <form id="practice-form" aria-labelledby="practice-name" hidden>
+            <h3 id="practice-name"></h3>
+            <label id="practice-title-field" hidden>Name<input name="title" maxlength="80"></label>
+            <label>Guidance<textarea name="text" rows="13" maxlength="25000" required></textarea></label>
+            <div class="form-actions">
+              <p id="practice-feedback" role="status"></p>
+              <button class="button primary" type="submit">Save practice</button>
+            </div>
+          </form>
+        </div>
+      </section>
+      <section id="accounts-panel" role="tabpanel" aria-labelledby="accounts-tab" hidden>
+        <fieldset id="account-controls" class="account-login" aria-label="Manage connected accounts">
+          <div class="plugin-actions">
+            <button type="button" class="button secondary" id="add-claude-account">Add Claude</button>
+            <button type="button" class="button secondary" id="add-chatgpt-account">Add ChatGPT</button>
+          </div>
+          <div id="account-list" class="account-grid"></div>
+        </fieldset>
+        <div class="accounts-feedback">
+          <p id="accounts-feedback" role="status"></p>
+          <a id="accounts-lambda-login" href="/api/auth/google?next=%2Fboard%2F" hidden>Sign in to Lambda</a>
+        </div>
+        <section class="account-login" id="account-login" aria-labelledby="account-login-title" hidden>
+          <header class="account-login-header">
+            <h3 id="account-login-title"></h3>
+            <button type="button" class="button secondary" id="cancel-account-login">Close</button>
+          </header>
+          <p id="account-login-instructions"></p>
+          <a class="button secondary" id="account-login-url" target="_blank" rel="noopener noreferrer" hidden>Open sign-in page</a>
+          <form class="account-return" id="local-account-key-form" hidden>
+            <label>Claude Console API key<input name="key" type="password" maxlength="520" autocomplete="off" required></label>
+            <button class="button primary" type="submit">Connect Claude</button>
+          </form>
+          <form class="account-return" id="codex-login-return" hidden>
+            <label>Sign-in return URL<input name="returnUrl" type="url" required maxlength="8192" autocomplete="off" spellcheck="false"></label>
+            <button class="button primary" type="submit">Finish sign-in</button>
+            <p id="codex-return-feedback" role="status"></p>
+          </form>
+          <div id="account-terminal" class="account-terminal">
+            <p id="account-terminal-status" role="status"></p>
+          </div>
+        </section>
+      </section>
+      <section id="plugins-panel" role="tabpanel" aria-labelledby="plugins-tab" hidden>
+        <div class="plugin-actions">
+          <button class="button primary" type="button" id="connect-aws-plugin">Connect AWS</button>
+          <button class="button secondary" type="button" id="add-custom-plugin" aria-controls="custom-plugin-form" aria-expanded="false">Add custom MCP</button>
+        </div>
+        <div class="accounts-feedback">
+          <p id="plugin-feedback" role="status"></p>
+          <a id="plugin-login" href="/api/auth/google?next=%2Fboard%2F%3Fsettings%3Dplugins" hidden>Sign in to Lambda</a>
+        </div>
+        <section id="aws-plugin-login" class="account-login" aria-label="AWS sign-in" hidden>
+          <a class="button secondary" id="aws-plugin-signin-link" target="_blank" rel="noopener noreferrer">Open AWS sign-in</a>
+          <form id="aws-plugin-code-form">
+            <label>Authorization code<input name="code" type="password" required maxlength="4096" autocomplete="off"></label>
+            <button class="button primary" type="submit">Finish AWS sign-in</button>
+          </form>
+        </section>
+        <form id="custom-plugin-form" class="account-login" hidden>
+          <label>Name<input name="name" maxlength="60" autocomplete="off"></label>
+          <label>MCP URL or configuration<textarea name="source" rows="3" maxlength="12000" required spellcheck="false"></textarea></label>
+          <label>Bearer token (optional)<input name="authorization" type="password" maxlength="4096" autocomplete="off"></label>
+          <div class="form-actions"><button class="button primary" type="submit">Connect</button></div>
+        </form>
+        <div id="plugin-list" class="plugin-list" aria-label="Shared MCP connections"></div>
+        <details class="plugin-drivers">
+          <summary>Drivers</summary>
+          <form id="plugin-driver-form">
+            <label>Driver name<input name="name" maxlength="60" required placeholder="Linux workstation"></label>
+            <button class="button secondary" type="submit">Enroll driver</button>
+          </form>
+          <div id="plugin-pair-instructions" hidden>
+            <p>Run <code>multiagent pair-plugins</code> on the driver and paste this token. Lambda shows it only once.</p>
+            <input id="plugin-pair-token" type="password" readonly aria-label="Driver token">
+            <button class="button secondary" id="copy-plugin-pair-token" type="button">Copy token</button>
+          </div>
+          <div id="plugin-drivers-list" class="plugin-list" aria-label="Enrolled drivers"></div>
+        </details>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="delete-board-dialog" aria-labelledby="delete-board-title" aria-describedby="delete-board-description">
+    <form id="delete-board-form">
+      <h2 id="delete-board-title">Delete board</h2>
+      <p id="delete-board-description"></p>
+      <div class="form-actions">
+        <button class="button secondary" type="button" data-dismiss="delete-board-dialog" autofocus>Cancel</button>
+        <button class="button danger" id="confirm-delete-board" type="submit">Delete board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <aside class="inspector" id="inspector" aria-labelledby="inspector-title" hidden>
+    <header class="inspector-header">
+      <h2 id="inspector-title">Item details</h2>
+      <button class="icon-button" id="close-inspector" type="button" aria-label="Close details" title="Close details">×</button>
+    </header>
+    <form id="item-form">
+      <p id="item-kind" class="item-kind"></p>
+      <label>Title<input name="title" maxlength="120"></label>
+      <label>Notes<textarea name="notes" maxlength="3000" rows="5"></textarea></label>
+      <div class="field-pair">
+        <label>Status<select name="status"><option value="planned">Planned</option><option value="active">In progress</option><option value="done">Done</option></select></label>
+        <label>Due date<input name="due" type="date"></label>
+      </div>
+      <label>Label<input name="label" maxlength="36"></label>
+      <div id="custom-fields"></div>
+      <div class="form-actions">
+        <button class="button primary" type="submit">Save changes</button>
+      </div>
+    </form>
+  </aside>
+
+  <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+    <form id="workspace-form">
+      <h2 id="workspace-dialog-title">Rename board</h2>
+      <label>Name<input name="name" maxlength="60" required autofocus></label>
+      <label>Description<textarea name="description" maxlength="240" rows="3"></textarea></label>
+      <div class="form-actions">
+        <button class="button secondary" id="cancel-workspace" type="button">Cancel</button>
+        <button class="button primary" type="submit">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="new-item-dialog" aria-labelledby="new-item-title">
+    <form id="new-item-form">
+      <h2 id="new-item-title">New item</h2>
+      <label>Type<select name="type" required></select></label>
+      <label>Title<input name="title" maxlength="120" required autofocus></label>
+      <div class="form-actions">
+        <button class="button secondary" type="button" data-dismiss="new-item-dialog">Cancel</button>
+        <button class="button primary" type="submit">Add item</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="types-dialog" aria-labelledby="types-title">
+    <form id="types-form">
+      <h2 id="types-title">Drawing types</h2>
+      <label>Type<select name="type"></select></label>
+      <label>Name<input name="name" maxlength="45" placeholder="e.g. Contact" required></label>
+      <div id="type-fields"></div>
+      <button class="button secondary" type="button" id="add-field">Add field</button>
+      <div class="form-actions">
+        <button class="button secondary" type="button" data-dismiss="types-dialog">Close</button>
+        <button class="button primary" type="submit">Save type</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <form id="share-form">
+      <h2 id="share-title">Copy board link</h2>
+      <p>Anyone with access to Board can open this link.</p>
+      <label id="share-name-label" hidden>Display name<input name="displayName" maxlength="24"></label>
+      <label id="invite-label" hidden>Board link<input id="invite-url" readonly></label>
+      <div class="form-actions">
+        <button class="button secondary" type="button" data-dismiss="share-dialog">Close</button>
+        <button class="button primary" id="share-action" type="submit">Copy board link</button>
+      </div>
+      <p class="dialog-feedback" id="share-feedback" role="status"></p>
+    </form>
+  </dialog>
+
+  <div id="context-menu" class="context-menu" hidden>
+    <strong id="context-title">Tool settings</strong>
+    <div id="context-colors" class="swatches" role="group" aria-label="Color"></div>
+    <label id="stroke-settings">Stroke <input id="stroke-width" type="range" min="1" max="24" value="3"></label>
+    <fieldset id="eraser-settings" class="eraser-settings" hidden>
+      <legend>Erase mode</legend>
+      <div class="segmented-picker">
+        <label><input class="sr-only" type="radio" name="erase-mode" value="partial" checked><span>Partial</span></label>
+        <label><input class="sr-only" type="radio" name="erase-mode" value="stroke"><span>Whole stroke</span></label>
+      </div>
+    </fieldset>
+    <div class="context-actions">
+      <button id="context-undo" type="button">Undo</button><button id="context-redo" type="button">Redo</button>
+    </div>
+  </div>
+  <div id="quick-wheel" class="quick-wheel" aria-label="Quick tools" hidden>
+    <span data-wheel="pen">Pen</span><span data-wheel="eraser">Eraser</span><span data-wheel="undo">Undo</span><span data-wheel="redo">Redo</span><span class="wheel-center">Cancel</span>
+  </div>
+
+  <div id="toast" class="toast" hidden><span id="toast-text" role="status"></span></div>
+  <noscript><p class="noscript">Enable JavaScript to use Board.</p></noscript>
+  <dialog id="controller-dialog" class="controller-dialog" aria-labelledby="controller-title">
+    <header>
+      <h2 id="controller-title">Connect a terminal</h2>
+      <form method="dialog"><button type="submit" class="chrome-button" aria-label="Close controller setup">×</button></form>
+    </header>
+    <div class="controller-body">
+      <fieldset id="controller-platforms">
+        <legend>Which device are you setting up?</legend>
+        <div class="controller-actions">
+          <button type="button" class="button secondary" data-platform="macos" autofocus>macOS</button>
+          <button type="button" class="button secondary" data-platform="windows">Windows</button>
+          <button type="button" class="button secondary" data-platform="linux">Linux</button>
+        </div>
+      </fieldset>
+      <section class="controller-setup" id="controller-setup" hidden>
+        <p id="controller-instructions"></p>
+        <input id="controller-command" type="text" readonly aria-label="Setup command" autocomplete="off" spellcheck="false">
+        <div class="controller-actions">
+          <button type="button" class="button primary" id="controller-copy">Copy command</button>
+          <button type="button" class="button secondary" id="controller-back">Change device</button>
+        </div>
+      </section>
+      <p id="controller-status" role="status"></p>
+      <details class="controller-connections" id="controller-connections" hidden>
+        <summary>Connected terminals</summary>
+        <ul></ul>
+      </details>
+    </div>
+  </dialog>
+
+</body>
+</html>

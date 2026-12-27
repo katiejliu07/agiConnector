@@ -1,0 +1,152 @@
+@import url('./talk-vendor/katex-vendor.css');
+
+.talk-rich-text {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.talk-rich-text > :first-child { margin-block-start: 0; }
+.talk-rich-text > :last-child { margin-block-end: 0; }
+.talk-rich-text :where(p, blockquote, ul, ol, hr) { margin-block: .65em; }
+.talk-rich-text :where(h1, h2, h3, h4, h5, h6) { margin-block: 1em .4em; line-height: 1.3; }
+.talk-rich-text h1 { font-size: 1.45em; }
+.talk-rich-text h2 { font-size: 1.3em; }
+.talk-rich-text h3 { font-size: 1.15em; }
+.talk-rich-text :where(h4, h5, h6) { font-size: 1em; }
+.talk-rich-text :where(ul, ol) { padding-inline-start: 1.65em; }
+.talk-rich-text li > :first-child { margin-block-start: 0; }
+.talk-rich-text li > :last-child { margin-block-end: 0; }
+.talk-rich-text .talk-rich-task { list-style: none; }
+.talk-rich-task input { margin-inline: -1.25em .2em; }
+.talk-rich-text blockquote {
+  margin-inline: 0;
+  padding-inline-start: .9em;
+  border-inline-start: 3px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.talk-rich-text a,
+.talk-rich-file-link {
+  color: var(--talk-link, inherit);
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+
+.talk-rich-text :focus-visible {
+  outline: 2px solid var(--talk-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.talk-rich-file-link,
+.talk-rich-image-button {
+  border: 0;
+  border-radius: .35rem;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.talk-rich-image-button {
+  display: inline-block;
+  max-inline-size: 100%;
+  vertical-align: middle;
+}
+
+.talk-rich-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(28rem, 58vh);
+  border-radius: .35rem;
+  object-fit: contain;
+  object-position: left;
+}
+
+.talk-rich-text :where(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: .9em;
+}
+
+.talk-rich-text :where(:not(pre) > code) {
+  padding: .08em .27em;
+  border-radius: .25em;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.talk-rich-code {
+  min-inline-size: 0;
+  margin-block: .75em;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: .5rem;
+}
+
+.talk-rich-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: .7em;
+  min-inline-size: 0;
+  padding: .35em .65em;
+  border-block-end: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  user-select: none;
+  font-size: .85em;
+}
+
+.talk-rich-code-label { margin-inline-end: auto; }
+.talk-rich-copy-code {
+  padding: .1em .45em;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: .3rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.talk-rich-copy-status:empty { display: none; }
+.talk-rich-copy-status { font-size: .9em; }
+.talk-rich-code > pre {
+  margin: 0;
+  padding: .75em;
+  max-inline-size: 100%;
+  overflow: auto;
+  white-space: pre;
+}
+
+.talk-rich-code > pre code { font-size: inherit; }
+.talk-rich-table { max-inline-size: 100%; margin-block: .75em; overflow-x: auto; }
+.talk-rich-table table { width: max-content; max-inline-size: 100%; border-collapse: collapse; }
+.talk-rich-table :where(th, td) {
+  min-inline-size: 4em;
+  padding: .35em .65em;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  text-align: start;
+}
+
+.talk-rich-table th { background: color-mix(in srgb, currentColor 6%, transparent); }
+.talk-rich-table .talk-rich-align-left { text-align: left; }
+.talk-rich-table .talk-rich-align-right { text-align: right; }
+.talk-rich-table .talk-rich-align-center { text-align: center; }
+
+.talk-rich-math {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: auto hidden;
+  vertical-align: middle;
+}
+
+.talk-rich-math-display { display: block; margin-block: .65em; padding: .1em .15em; }
+.talk-rich-math-display .katex-display { margin: 0; text-align: start; }
+.talk-rich-math-display .katex-display > .katex { text-align: start; }
+.talk-rich-math .katex { font-size: 1.08em; }
+.talk-rich-math-source, .talk-rich-plain { white-space: pre-wrap; }
+.talk-rich-math-source:not(.talk-rich-math-display) { display: inline; }
+
+.talk-rich-copy-buffer {
+  position: fixed;
+  inset-block-start: -10000px;
+  inset-inline-start: 0;
+  pointer-events: none;
+}

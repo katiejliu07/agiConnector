@@ -1,0 +1,43 @@
+#talk-view { --people-width: clamp(280px, 24vw, 372px); }
+#talk-view.talk-people-enabled .talk-shell { right: var(--people-width); }
+.talk-people-panel {
+  position: absolute; inset: var(--dot-manager-top) 0 0 auto;
+  display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+  width: var(--people-width); box-sizing: border-box;
+  background: var(--field); color: var(--ink); border-left: 1px solid var(--control-line);
+}
+.talk-people-panel[hidden], .talk-people-toggle[hidden], .talk-people-earlier[hidden], .talk-people-empty[hidden] { display: none; }
+.talk-people-top { display: flex; align-items: center; justify-content: space-between; padding: 13px 12px 9px; }
+.talk-people-top h2 { margin: 0; font-size: 14px; }
+.talk-people-scroll { min-height: 0; overflow: auto; padding: 0 12px 6px; }
+.talk-people-list { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.talk-people-item { border: 1px solid var(--control-line); border-radius: var(--radius-control); padding: 8px 9px; background: var(--raised); }
+.talk-people-item[data-mine] { border-color: var(--glass-rim); background: var(--highlight); }
+.talk-people-author { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: 3px 6px; }
+.talk-people-name { color: var(--ink); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.talk-people-author time { font-size: 10px; color: var(--muted); }
+.talk-people-text { margin: 6px 0 0; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-people-empty, .talk-people-feedback { font-size: 12px; color: var(--muted); }
+.talk-people-form { min-width: 0; padding: 10px 12px 12px; border-top: 1px solid var(--control-line); }
+.talk-people-feedback:empty { display: none; }
+.talk-people-compose { display: flex; gap: 6px; margin-top: 6px; align-items: end; }
+.talk-people-compose textarea { flex: 1 1 0; min-width: 0; padding: 7px; resize: vertical; max-height: 160px; color: var(--ink); background: var(--raised); border: 1px solid var(--control-line); border-radius: var(--radius-control); }
+.talk-people-compose button { font-size: 12px; padding: 6px 9px; }
+.talk-people-close, .talk-people-earlier, .talk-people-toggle {
+  background: var(--raised); color: var(--ink); border: 1px solid var(--control-line);
+  border-radius: var(--radius-control); padding: 5px 8px; cursor: pointer; font: inherit; font-size: 12px;
+}
+.talk-people-earlier { display: block; margin: 0 auto 8px; }
+.talk-people-close, .talk-people-toggle { display: none; }
+@media (max-width: 1060px) {
+  #talk-view.talk-people-enabled .talk-shell { right: 0; }
+  .talk-people-toggle:not([hidden]) { display: block; position: absolute; z-index: 3;
+    top: var(--dot-manager-top); right: var(--dock-inset); }
+  .talk-people-panel:not([hidden]) { width: min(372px,100%); z-index: 4; }
+  .talk-people-close { display: inline-block; }
+}
+
+@media (max-width: 670px) {
+  #talk-view.talk-people-enabled .talk-dot-manager { padding-right: 70px; }
+  .talk-people-toggle:not([hidden]) { top: calc(var(--dot-manager-top) + 4px); right: 7px; }
+}

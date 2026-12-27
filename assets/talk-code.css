@@ -1,0 +1,70 @@
+.talk-code {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+  padding: .55rem .65rem;
+  border-top: 1px solid var(--line);
+}
+
+.talk-code [hidden] { display: none; }
+
+.talk-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+
+.talk-code-button {
+  max-width: 100%;
+  min-height: 2rem;
+  padding: .18rem .55rem;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+
+.talk-code-button:hover:not(:disabled) { background: var(--raised); }
+
+.talk-code-editor,
+.talk-code .talk-code-output {
+  min-width: 0;
+  max-width: 100%;
+  padding: .6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--field);
+  color: var(--ink);
+  font: .84rem/1.5 var(--font-data);
+  tab-size: 4;
+}
+
+.talk-code-editor { width: 100%; resize: vertical; }
+
+.talk-code .talk-code-output {
+  max-height: min(18rem, 50vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.talk-code-stderr { color: var(--warning); }
+
+.talk-code-status { color: var(--muted); font-size: .82rem; }
+.talk-code :is(.talk-code-status, .talk-code-files):empty { display: none; }
+
+.talk-code-files,
+.talk-code-file { display: grid; gap: .45rem; justify-items: start; min-width: 0; }
+
+.talk-code-plot {
+  display: block;
+  max-width: 100%;
+  max-height: min(28rem, 60vh);
+  object-fit: contain;
+  object-position: left;
+  border-radius: var(--radius-control);
+}

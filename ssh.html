@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SSH access · Lambda Board</title>
+  <link rel="stylesheet" href="/board/assets/board.css">
+  <script type="module" src="/board/assets/repair-ssh.mjs"></script>
+</head>
+<body>
+  <main class="repair-ssh" aria-labelledby="repair-ssh-title">
+    <header class="multiagent-header">
+      <div class="multiagent-heading">
+        <a class="chrome-button" href="/board/" aria-label="Back to boards" title="Back to boards">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"></path></svg>
+        </a>
+        <h1 id="repair-ssh-title">SSH access</h1>
+      </div>
+      <div class="repair-actions">
+        <a id="repair-ssh-signin" href="/api/auth/google?next=%2Fboard%2Fssh%2F" hidden>Sign in to Lambda</a>
+        <button class="button secondary" type="button" id="repair-ssh-retry" hidden>Reconnect</button>
+      </div>
+    </header>
+    <div class="repair-terminal" id="repair-terminal">
+      <p class="terminal-session-status" id="repair-ssh-status" role="status"></p>
+    </div>
+  </main>
+</body>
+</html>
