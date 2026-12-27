@@ -6,6 +6,7 @@ import { createServer, request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProviders, requestError } from './providers.mjs';
+import { createAccounts } from './accounts.mjs';
 import { stateDirectory } from './state.mjs';
 import { serveBoardPage } from './web.mjs';
 import { createLocalBoard } from './local-board.mjs';
@@ -118,36 +119,40 @@ function forwardBoard(req, res, board, url) {
   req.pipe(upstream);
 }
 
-export async function startConnector({ port = 4396, providers = createProviders(), board, state } = {}) {
+export async function startConnector({ port = 4396, board, state, providers = createProviders({ state }), accountFactory } = {}) {
   const sessionToken = randomBytes(32).toString('base64url');
   const sessionBytes = Buffer.from(sessionToken);
   const busy = new Map();
   const changing = new Set();
+  const accountStore = state && createAccounts({ state, base: providers, factory: accountFactory });
   let address;
 
-  async function changeAccount(provider, operation) {
-    if (busy.has(provider) || changing.has(provider)) throw requestError(409, 'Wait for the current request to finish.');
-    changing.add(provider);
+  async function changeAccount(id, operation) {
+    if (busy.has(id) || changing.has(id)) throw requestError(409, 'Wait for requests on this account to finish.');
+    changing.add(id);
     try {
       await operation();
     } finally {
-      changing.delete(provider);
+      changing.delete(id);
     }
   }
 
   async function ask(provider, conversation, signal, options) {
-    const count = busy.get(provider) || 0;
-    if (count >= 4 || changing.has(provider)) throw requestError(409, 'Wait for a provider request to finish.');
-    busy.set(provider, count + 1);
-    try { return await providers.chat(provider, conversation, signal, options); }
+    const selected = accountStore && await accountStore.select(provider, options?.accountId);
+    const id = selected?.id || provider;
+    const count = busy.get(id) || 0;
+    if (count >= 4 || changing.has(id)) throw requestError(429, 'Wait for a request on this account to finish.');
+    signal?.throwIfAborted();
+    busy.set(id, count + 1);
+    try { return await (selected?.client || providers).chat(provider, conversation, signal, options); }
     finally {
-      const remaining = busy.get(provider) - 1;
-      if (remaining) busy.set(provider, remaining);
-      else busy.delete(provider);
+      const remaining = busy.get(id) - 1;
+      if (remaining) busy.set(id, remaining);
+      else busy.delete(id);
     }
   }
 
-  const local = state && createLocalBoard({ state, providers, ask, json, readJson });
+  const local = state && createLocalBoard({ state, accountStore, ask, json, readJson });
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -182,16 +187,32 @@ export async function startConnector({ port = 4396, providers = createProviders(
         json(res, 200, await providers.accounts());
         return;
       }
+      if (req.method === 'GET' && pathname === '/api/profiles' && accountStore) {
+        json(res, 200, { profiles: await accountStore.list() });
+        return;
+      }
       if (req.method !== 'POST') throw requestError(404, 'Not found.');
       if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
         throw requestError(415, 'Send a JSON request.');
       }
       const body = await readJson(req);
+      if (accountStore && pathname === '/api/profiles') {
+        json(res, 201, { profile: accountStore.add(body?.provider, body?.name) });
+        return;
+      }
+      const profile = /^\/api\/profiles\/([a-zA-Z0-9-]+)\/(connect|disconnect|rename)$/.exec(pathname);
+      if (profile && accountStore) {
+        const [, id, action] = profile;
+        if (action === 'rename') accountStore.rename(id, body?.name);
+        else await changeAccount(id, () => accountStore.change(id, action, body));
+        json(res, 200, { ok: true });
+        return;
+      }
       if (pathname === '/api/chat') {
         const { provider, conversation } = readConversation(body);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
-        const answer = await ask(provider, conversation, controller.signal);
+        const answer = await ask(provider, conversation, controller.signal, { accountId: body?.accountId });
         if (!res.destroyed) json(res, 200, { answer });
         return;
       }
@@ -199,7 +220,8 @@ export async function startConnector({ port = 4396, providers = createProviders(
       if (!action) throw requestError(404, 'Not found.');
       const [, operation, provider] = action;
       const method = operation + (provider === 'chatgpt' ? 'Chatgpt' : 'Claude');
-      await changeAccount(provider, () => providers[method](body?.key));
+      await changeAccount(provider, () => accountStore
+        ? accountStore.change(provider, operation, body) : providers[method](body?.key));
       json(res, 200, { ok: true });
     } catch (error) {
       if (!res.destroyed) json(res, error.status || 500, {
@@ -207,7 +229,7 @@ export async function startConnector({ port = 4396, providers = createProviders(
       });
     }
   });
-  if (local) server.once('close', () => local.close());
+  if (local) server.once('close', () => { local.close(); accountStore.close(); });
   await new Promise((accept, reject) => {
     server.once('error', reject);
     server.listen(port, host, accept);

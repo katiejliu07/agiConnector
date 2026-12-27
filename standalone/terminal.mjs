@@ -12,7 +12,7 @@ const baseEnvironment = new Set([
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
 ]);
 
-export function createTerminals({ state, accounts, ask }) {
+export function createTerminals({ state, resolveAccount, ask }) {
   const sessions = new Map();
   const known = new Map();
 
@@ -30,10 +30,13 @@ export function createTerminals({ state, accounts, ask }) {
     session.ended = { exitCode };
     push(session, 'exit', session.ended);
     for (const stream of session.streams) stream.end();
-    setTimeout(() => sessions.delete(session.id), 30000).unref();
+    setTimeout(() => {
+      sessions.delete(session.id);
+      if (known.get(session.key) === session.id) known.delete(session.key);
+    }, 30000).unref();
   }
 
-  function claudeTerminal(session) {
+  function claudeTerminal(session, accountId) {
     let history = [];
     let buffer = '';
     let active;
@@ -48,7 +51,7 @@ export function createTerminals({ state, accounts, ask }) {
         while (messages.length > 1 && messages.reduce((sum, turn) => sum + turn.content.length, 0) > 30000) {
           messages.splice(0, 2);
         }
-        const answer = await ask('claude', messages, controller.signal);
+        const answer = await ask('claude', messages, controller.signal, { accountId });
         history = [...messages, { role: 'assistant', content: answer }];
         if (!session.ended) push(session, 'output', '\r\n' + answer.replace(/\r?\n/g, '\r\n') + '\r\n');
       } catch (error) {
@@ -101,18 +104,16 @@ export function createTerminals({ state, accounts, ask }) {
     const existing = sessions.get(known.get(key));
     if (existing && !existing.ended && !data?.launchWithSettings) return { session: existing.id };
     if ([...sessions.values()].filter(session => !session.ended).length >= 20) throw requestError(429, 'Close a terminal before opening another.');
-    if (mode !== 'shell' && (await accounts())[mode === 'codex' ? 'chatgpt' : 'claude']?.state !== 'connected') {
-      throw requestError(409, 'Connect ' + (mode === 'codex' ? 'ChatGPT' : 'Claude') + ' in Board Accounts.');
-    }
+    const profile = mode !== 'shell' && await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
     const current = sessions.get(known.get(key));
     if (current && !current.ended && !data?.launchWithSettings) return { session: current.id };
     current?.process.kill();
-    const session = { id: randomUUID(), streams: new Set(), buffer: '' };
+    const session = { id: randomUUID(), key, streams: new Set(), buffer: '' };
     if (mode === 'claude') {
-      session.process = claudeTerminal(session);
+      session.process = claudeTerminal(session, profile.id);
     } else {
       const cwd = join(state, 'workspaces', board);
-      const codexHome = join(state, 'codex');
+      const codexHome = join(profile?.directory || state, 'codex');
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       await mkdir(codexHome, { recursive: true, mode: 0o700 });
       const nativeShell = process.platform === 'win32' ? 'powershell.exe' : (isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh');
@@ -147,6 +148,31 @@ export function createTerminals({ state, accounts, ask }) {
 
   return {
     start,
+    watch(key, read) {
+      const existing = sessions.get(known.get(key));
+      if (existing) return { session: existing.id, readOnly: true, report: true };
+      if ([...sessions.values()].filter(session => !session.ended).length >= 20) throw requestError(429, 'Close a terminal before opening another.');
+      const worker = read();
+      const session = { id: randomUUID(), key, streams: new Set(), buffer: '', readOnly: true };
+      const line = value => push(session, 'output', String(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').replace(/\n/g, '\r\n') + '\r\n');
+      let previous;
+      let timer;
+      function finish(code) { clearInterval(timer); end(session, code); }
+      function update(value) {
+        if (value.status === previous) return;
+        previous = value.status;
+        line('\nStatus: ' + value.status);
+        if (value.result || value.error) line(value.result || value.error);
+        if (!['queued', 'running'].includes(value.status)) finish(value.status === 'done' ? 0 : 1);
+      }
+      session.process = { kill: () => finish(0) };
+      sessions.set(session.id, session);
+      known.set(key, session.id);
+      line(worker.title + ' · ' + worker.account + '\n\n' + worker.task);
+      update(worker);
+      if (!session.ended) timer = setInterval(() => update(read()), 500).unref();
+      return { session: session.id, readOnly: true, report: true };
+    },
     handle(req, res, id, action, data) {
       const session = sessions.get(id);
       if (!session) throw requestError(404, 'Terminal session unavailable.');
@@ -164,6 +190,7 @@ export function createTerminals({ state, accounts, ask }) {
         if (!session.ended) session.process.kill();
         return { ok: true };
       }
+      if (session.readOnly) throw requestError(409, 'This worker report is read-only.');
       if (session.ended) throw requestError(410, 'Terminal session ended.');
       if (action === 'input' && typeof data?.data === 'string' && data.data.length <= 20000) {
         session.process.write(data.data);

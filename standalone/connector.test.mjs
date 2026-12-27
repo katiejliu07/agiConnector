@@ -229,3 +229,123 @@ test('Board browser session, attachments, and Dot routes use the same local acco
   await call(dots + '/' + fork.id + '/reopen', {});
   assert.equal((await call(dots + '/' + fork.id)).messages.length, 2);
 });
+
+test('named accounts stay isolated and Root runs linked worker assignments in parallel', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-team-'));
+  const calls = [];
+  const barrier = Promise.withResolvers();
+  const activeWorkers = new Set();
+  const providerClient = ({ state: directory }, defaults = false) => {
+    let signedIn = defaults;
+    let claudeKey;
+    return {
+      async status(provider) {
+        return { state: (provider === 'chatgpt' ? signedIn : claudeKey) ? 'connected' : 'disconnected' };
+      },
+      connectChatgpt() { signedIn = true; },
+      async connectClaude(key) { claudeKey = key; },
+      disconnectClaude() { claudeKey = undefined; },
+      async chat(provider, messages, signal, { accountId }) {
+        const prompt = messages.at(-1).content;
+        calls.push({ provider, accountId, directory, prompt });
+        if (prompt.startsWith('Act as Root, planning')) {
+          return JSON.stringify({ workers: [{ title: 'Planning check', task: 'Check the proposed plan.' }] });
+        }
+        if (prompt.startsWith('Root assigned')) {
+          if (!prompt.includes('Planning check')) {
+            activeWorkers.add(accountId);
+            if (prompt.includes('Cancelled assignment')) {
+              await delay(30000, undefined, { signal });
+            } else await barrier.promise;
+          }
+          return provider === 'claude' ? 'Claude worker report using ' + claudeKey : 'Codex worker report';
+        }
+        if (prompt.startsWith('Act as Root. Integrate')) return 'Root combined the worker reports.';
+        return provider === 'claude' ? 'Mock account reply ' + claudeKey : 'Codex reply';
+      },
+    };
+  };
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state,
+    providers: providerClient({ state }, true), accountFactory: providerClient });
+  t.after(async () => {
+    barrier.resolve();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
+  async function call(path, body, status = 200) {
+    const response = await fetch(origin + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    assert.equal(response.status, status, await response.clone().text());
+    return response.json();
+  }
+  async function until(read, ready) {
+    for (let i = 0; i < 80; ++i) {
+      const value = await read();
+      if (ready(value)) return value;
+      await delay(25);
+    }
+    assert.fail('Board run did not reach the expected state');
+  }
+  const add = async (provider, name, data = {}) => {
+    const { profile } = await call('/api/profiles', { provider, name }, 201);
+    await call('/api/profiles/' + profile.id + '/connect', data);
+    return profile.id;
+  };
+  const root = await add('chatgpt', 'Team ChatGPT');
+  const claudeA = await add('claude', 'First Claude', { key: 'fixture-a' });
+  const claudeB = await add('claude', 'Second Claude', { key: 'fixture-b' });
+  const profiles = (await call('/api/profiles')).profiles;
+  assert.equal(profiles.filter(profile => profile.state === 'connected').length, 4);
+  assert(!JSON.stringify(profiles).includes('fixture-'));
+  const message = { role: 'user', content: 'Check account routing.' };
+  assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeA, messages: [message] })).answer, 'Mock account reply fixture-a');
+  assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeB, messages: [message] })).answer, 'Mock account reply fixture-b');
+  await call('/api/profiles/' + claudeA + '/disconnect', {});
+  await call('/api/chat', { provider: 'claude', accountId: claudeA, messages: [message] }, 409);
+  assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeB, messages: [message] })).answer, 'Mock account reply fixture-b');
+
+  const board = '/superintellegence/api/board-workers/boards/team-test';
+  const talk = board + '/talk';
+  await call('/board/api/dots/team-test/primary/settings', { model: 'account:' + root, effort: 'medium' });
+  const body = { client_id: randomUUID(), text: '/team Review the dataset', team: [
+    { title: 'Data pipeline', task: 'Review how the dataset is ingested.' },
+    { title: 'Physics', task: 'Review physical units.', accountId: claudeB },
+  ] };
+  const a = await call(talk + '/messages', body);
+  const b = await call(talk + '/messages', body);
+  assert.equal(a.message.id, b.message.id);
+  const running = await until(() => call(board), value => value.runs[0]?.workers.every(worker => worker.status === 'running') && activeWorkers.size === 2);
+  const [run] = running.runs;
+  assert.equal(run.parentAgent, 'root-agent');
+  assert.deepEqual(run.workers.map(worker => worker.account), ['Team ChatGPT', 'Second Claude']);
+  assert.equal((await call(board.replace('team-test', 'other-board'))).runs.length, 0);
+  const report = board + '/runs/' + run.id + '/workers/w2';
+  await call(report.replace('team-test', 'other-board'), undefined, 404);
+  await call(report + '/settings', { operation: 'close_worker' }, 409);
+  barrier.resolve();
+  await until(() => call(talk), value => value.messages.some(row => row.text === 'Root combined the worker reports.'));
+  const synthesis = calls.find(call => call.prompt.startsWith('Act as Root. Integrate'));
+  assert.equal(synthesis.accountId, root);
+  assert.equal(synthesis.directory, join(state, 'profiles', root));
+  assert.match(synthesis.prompt, /Codex worker report/);
+  const terminal = '/superintellegence/api/board-terminal/sessions';
+  const connection = await call(terminal, { board: 'team-test', run: run.id, worker: 'w2' });
+  assert.equal(connection.readOnly, true);
+  const output = await fetch(origin + terminal + '/' + connection.session + '/output', { headers: { 'X-Connector-Session': sessionToken } });
+  assert.match(await output.text(), /Claude worker report/);
+  assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
+
+  const plan = { client_id: randomUUID(), text: 'Spawn agents to explore the plan' };
+  await call(talk + '/messages', plan);
+  await until(() => call(board), value => value.runs.length === 2 && value.runs[0].workers.every(worker => worker.status === 'done'));
+  assert(calls.some(call => call.prompt.startsWith('Act as Root, planning')));
+  await call(talk + '/messages', { client_id: randomUUID(), text: '/team Stop test',
+    team: [{ title: 'Cancelled assignment', task: 'Wait for the stop signal.' }] });
+  await until(() => call(board), value => value.runs.length === 3 && value.runs[0].workers[0].status === 'running');
+  await call(talk + '/stop', {});
+  await until(() => call(board), value => value.runs[0].workers[0].status === 'stopped');
+});

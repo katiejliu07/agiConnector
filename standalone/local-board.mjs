@@ -6,6 +6,7 @@ import { requestError } from './providers.mjs';
 import { codeFrame } from './code-frame.mjs';
 import { createFiles } from './files.mjs';
 import { createTalk } from './talk.mjs';
+import { createTeams } from './teams.mjs';
 import { createTerminals } from './terminal.mjs';
 
 const workerRoot = '/superintellegence/api/board-workers';
@@ -14,7 +15,7 @@ const boardPattern = '[A-Za-z0-9_-]{1,80}';
 const defaults = { ...routingDefaults, codex_model: '', claude_model: '', access: 'read' };
 const modelId = /^[a-zA-Z0-9_.-]{1,80}$/;
 
-export function createLocalBoard({ state, providers, ask, json, readJson }) {
+export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
   const db = new DatabaseSync(join(state, 'interface.sqlite'));
   db.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS local_settings (name TEXT PRIMARY KEY, value TEXT);
@@ -27,16 +28,18 @@ export function createLocalBoard({ state, providers, ask, json, readJson }) {
   const practices = () => setting('practices') || practiceDefaults;
   let accountRequest;
   let lastAccountCheck = 0;
-  function accounts() {
+  function profiles() {
     if (!accountRequest || Date.now() - lastAccountCheck > 1000) {
       lastAccountCheck = Date.now();
-      accountRequest = providers.accounts();
+      accountRequest = accountStore.list();
     }
     return accountRequest;
   }
+  const resolveAccount = (provider, id) => accountStore.select(provider, id);
   const files = createFiles(db, state);
-  const talk = createTalk({ db, accounts, ask, files, settings });
-  const terminals = createTerminals({ state, accounts, ask });
+  const teams = createTeams({ db, ask, profileList: profiles, resolveAccount });
+  const talk = createTalk({ db, profiles, ask, files, settings, teams });
+  const terminals = createTerminals({ state, resolveAccount, ask });
 
   function updateSettings(body) {
     if (!body) return { settings: settings(), practices: practices() };
@@ -99,17 +102,18 @@ export function createLocalBoard({ state, providers, ask, json, readJson }) {
     return { me, messages, more: rows.length > 50 };
   }
 
-  function agentSettings(board, agent, data) {
+  async function agentSettings(board, agent, data) {
     const key = 'agent/' + board + '/' + agent;
     const current = setting(key) || { model: 'default', reasoning_effort: 'medium', speed: 'normal' };
     if (!data) return current;
-    const { model, reasoning_effort, speed } = data;
+    const { model, reasoning_effort, speed, provider, accountId } = data;
     if (typeof model !== 'string' || !modelId.test(model) ||
         !['low', 'medium', 'high', 'xhigh', 'max'].includes(reasoning_effort) ||
         !['normal', 'fast', 'ultrafast'].includes(speed)) {
       throw requestError(400, 'Choose a supported model, effort, and speed.');
     }
-    const result = { model, reasoning_effort, speed };
+    if (accountId) await resolveAccount(provider === 'claude' ? 'claude' : 'chatgpt', accountId);
+    const result = { model, reasoning_effort, speed, ...(accountId && { accountId }) };
     save(key, result);
     return result;
   }
@@ -132,13 +136,22 @@ export function createLocalBoard({ state, providers, ask, json, readJson }) {
       : route?.startsWith('/native/') ? route.slice('/native'.length) : null;
 
     if (terminalRoute === '/accounts' && !write) {
-      const connected = await accounts();
+      const available = await profiles();
       const equivalent = { connected: 'connected', connecting: 'signed_out', disconnected: 'signed_out', missing: 'unavailable' };
-      return send({ codex: equivalent[connected.chatgpt.state], claude: equivalent[connected.claude.state] });
+      const stateFor = provider => available.some(row => row.provider === provider && row.state === 'connected')
+        ? 'connected' : equivalent[available.find(row => row.provider === provider)?.state] || 'signed_out';
+      return send({ codex: stateFor('chatgpt'), claude: stateFor('claude') });
     }
     if (terminalRoute === '/sessions') {
       const data = await payload();
-      const options = data?.board && data?.agent ? agentSettings(data.board, data.agent) : undefined;
+      if (data?.run || data?.worker) {
+        const { board, run, worker } = data;
+        if (!new RegExp('^' + boardPattern + '$').test(board || '') || !/^[a-f0-9]{12}$/.test(run || '') || !/^w[1-4]$/.test(worker || '')) {
+          throw requestError(400, 'Invalid Board or worker.');
+        }
+        return send(terminals.watch(['report', board, run, worker].join('/'), () => teams.worker(board, run, worker)));
+      }
+      const options = data?.board && data?.agent ? await agentSettings(data.board, data.agent) : undefined;
       return send(terminals.start(data, options));
     }
     const terminal = terminalRoute && /^\/sessions\/([a-f0-9-]{36})\/(input|resize|close|output)$/.exec(terminalRoute);
@@ -149,12 +162,19 @@ export function createLocalBoard({ state, providers, ask, json, readJson }) {
     }
     if (route === '/settings') return send(updateSettings(write ? await payload() : undefined));
     const agent = route && new RegExp('^/boards/(' + boardPattern + ')/agents/(' + boardPattern + ')/settings$').exec(route);
-    if (agent) return send({ settings: agentSettings(agent[1], agent[2], write ? await payload() : undefined) });
+    if (agent) return send({ settings: await agentSettings(agent[1], agent[2], write ? await payload() : undefined) });
     if (route && new RegExp('^/boards/' + boardPattern + '/code-runner/frame$').test(route) && req.method === 'GET') {
       codeFrame(url.searchParams.get('language'), res);
       return true;
     }
-    if (route && new RegExp('^/boards/' + boardPattern + '$').test(route) && !write) return send({ runs: [] });
+    const roster = route && new RegExp('^/boards/(' + boardPattern + ')$').exec(route);
+    if (roster && !write) return send({ runs: teams.roster(roster[1]) });
+    const worker = route && /^\/boards\/([\w-]{1,80})\/runs\/([a-f0-9]{12})\/workers\/(w[1-4])(?:\/(settings))?$/.exec(route);
+    if (worker) {
+      const data = write ? await payload() : undefined;
+      if (write && (!worker[4] || !data?.operation)) throw requestError(400, 'Choose a worker operation.');
+      return send({ worker: teams.worker(worker[1], worker[2], worker[3], data?.operation) });
+    }
     if (route && new RegExp('^/boards/' + boardPattern + '/claude-accounts$').test(route) && !write) {
       return send({ profiles: [], operations: [], bound: [], automatic: false, usage_accounts: [] });
     }
@@ -198,6 +218,7 @@ export function createLocalBoard({ state, providers, ask, json, readJson }) {
     close() {
       terminals.close();
       talk.close();
+      teams.close();
       db.close();
     },
   };

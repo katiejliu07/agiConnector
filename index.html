@@ -590,8 +590,9 @@
           <p id="account-login-instructions"></p>
           <a class="button secondary" id="account-login-url" target="_blank" rel="noopener noreferrer" hidden>Open sign-in page</a>
           <form class="account-return" id="local-account-key-form" hidden>
-            <label>Claude Console API key<input name="key" type="password" maxlength="520" autocomplete="off" required></label>
-            <button class="button primary" type="submit">Connect Claude</button>
+            <label id="local-account-name-field">Account name<input name="accountName" maxlength="60" autocomplete="off"></label>
+            <label id="local-account-key-field">Claude Console API key<input name="key" type="password" maxlength="520" autocomplete="off"></label>
+            <button class="button primary" type="submit" id="local-account-submit">Connect account</button>
           </form>
           <form class="account-return" id="codex-login-return" hidden>
             <label>Sign-in return URL<input name="returnUrl" type="url" required maxlength="8192" autocomplete="off" spellcheck="false"></label>

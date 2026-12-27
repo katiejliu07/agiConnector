@@ -153,6 +153,7 @@ function toast(message) {
 
 const agentControls = createAgentSettings({
   editable: !isolatedMode,
+  local: !isolatedMode,
   canOpenTerminal: agent => !isolatedMode || canEditShared() && (agent.id === rootAgentId || Boolean(agent.values?.agent_run)),
   boardId: () => current().id,
   onApply: (id, values) => {

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { requestError } from './providers.mjs';
+import { teamGoal } from './teams.mjs';
 
 const persona = { codex: 'chatgpt', claude: 'claude' };
 const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
 const uuid = /^[a-f0-9-]{36}$/i;
 const essentials = 'seq, id, client_id, role, text, created, status, error, attachments';
-const transcript = row => ({ ...row, attachments: JSON.parse(row.attachments) });
+const transcript = ({ team_plan, ...row }) => ({ ...row, attachments: JSON.parse(row.attachments) });
 
-export function createTalk({ db, accounts, ask, files, settings }) {
+export function createTalk({ db, profiles, ask, files, settings, teams }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS dots (
       board TEXT, id TEXT, name TEXT, provider TEXT, model TEXT DEFAULT 'default',
@@ -23,6 +24,12 @@ export function createTalk({ db, accounts, ask, files, settings }) {
     UPDATE talk SET dispatch='done', status='failed', error='The backend restarted before this reply finished.'
       WHERE dispatch IN ('queued', 'active');
   `);
+  if (!db.prepare('PRAGMA table_info(dots)').all().some(column => column.name === 'account')) {
+    db.exec('ALTER TABLE dots ADD COLUMN account TEXT');
+  }
+  if (!db.prepare('PRAGMA table_info(talk)').all().some(column => column.name === 'team_plan')) {
+    db.exec('ALTER TABLE talk ADD COLUMN team_plan TEXT');
+  }
   const active = new Map();
   let closed = false;
   const key = dot => dot.board + '/' + dot.id;
@@ -32,10 +39,12 @@ export function createTalk({ db, accounts, ask, files, settings }) {
   });
   const read = db.prepare('SELECT * FROM dots WHERE board=? AND id=?');
   const ensure = db.prepare('INSERT OR IGNORE INTO dots(board,id,name,provider,created) VALUES(?,?,?,?,?)');
-  const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`);
+  const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch,team_plan)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
   const completed = db.prepare("UPDATE talk SET dispatch='done', status=?, error=? WHERE id=?");
-  const lookup = db.prepare('SELECT ' + essentials + ' FROM talk WHERE board=? AND dot=? AND client_id=?');
+  const lookup = db.prepare('SELECT ' + essentials + ', team_plan FROM talk WHERE board=? AND dot=? AND client_id=?');
+  const connected = (dot, available) => available.some(profile => profile.provider === persona[dot.provider] &&
+    (!dot.account || profile.id === dot.account) && profile.state === 'connected');
 
   function dotFor(board, id) {
     if (!identifier.test(board) || !identifier.test(id)) throw requestError(400, 'Invalid Board or Dot.');
@@ -75,13 +84,19 @@ export function createTalk({ db, accounts, ask, files, settings }) {
     active.set(key(dot), controller);
     db.prepare("UPDATE talk SET dispatch='active' WHERE id=?").run(next.id);
     try {
-      const answer = await ask(persona[dot.provider], providerContext(dot, next), controller.signal,
-        { model: dot.model, effort: dot.effort });
+      const context = providerContext(dot, next);
+      const objective = dot.id === 'primary' && teamGoal(next.text);
+      const answer = objective ? await teams.run({
+        board: dot.board, objective, supplied: JSON.parse(next.team_plan || 'null'),
+        rootProvider: persona[dot.provider], rootAccount: dot.account || undefined, rootEffort: dot.effort,
+        context, signal: controller.signal,
+      }) : await ask(persona[dot.provider], context, controller.signal,
+        { model: dot.model, effort: dot.effort, accountId: dot.account || undefined });
       if (closed || controller.signal.aborted) throw Error('Turn stopped.');
       db.exec('BEGIN');
       try {
         completed.run('seen', '', next.id);
-        add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done');
+        add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done', null);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     } catch (error) {
@@ -106,20 +121,21 @@ export function createTalk({ db, accounts, ask, files, settings }) {
       let dot = dotFor(board, id);
       if (dot.closed) throw requestError(410, 'This Dot is closed.');
       if (!action) {
-        const available = await accounts();
-        let connected = available[persona[dot.provider]]?.state === 'connected';
+        const available = await profiles();
+        let ready = connected(dot, available);
         const messages = history(dot);
         const other = dot.provider === 'codex' ? 'claude' : 'codex';
-        if (id === 'primary' && !connected && !messages.length && available[persona[other]]?.state === 'connected') {
+        if (id === 'primary' && !ready && !dot.account && !messages.length &&
+            available.some(profile => profile.provider === persona[other] && profile.state === 'connected')) {
           db.prepare("UPDATE dots SET provider=?, model='default', effort='default' WHERE board=? AND id=?").run(other, board, id);
           dot = dotFor(board, id);
-          connected = true;
+          ready = true;
         }
         return {
           conversation: { id, title: dot.name },
           messages, dot: publicDot(dot),
-          capabilities: { send: connected, files: true, keep_working: false,
-            ...(!connected && { reason: 'Connect ' + (dot.provider === 'codex' ? 'ChatGPT' : 'Claude') + ' in Board Accounts.' }) },
+          capabilities: { send: ready, files: true, keep_working: false, local_team: id === 'primary',
+            ...(!ready && { reason: 'Connect ' + (dot.provider === 'codex' ? 'ChatGPT' : 'Claude') + ' in Board Accounts.' }) },
           work: null,
         };
       }
@@ -135,22 +151,30 @@ export function createTalk({ db, accounts, ask, files, settings }) {
         throw requestError(400, 'Enter a message up to 16,000 characters or attach local files.');
       }
       const attachmentsInfo = files.manifest(board, attachments);
+      if (body.team !== undefined && (id !== 'primary' || !teamGoal(text))) {
+        throw requestError(400, 'Start a team through the primary Dot.');
+      }
+      const plan = body.team === undefined ? null : teams.prepare(body.team);
+      const team = plan && JSON.stringify(plan);
       const previous = lookup.get(board, id, client);
       if (previous) {
-        if (previous.text !== text || previous.attachments !== JSON.stringify(attachmentsInfo)) {
+        if (previous.text !== text || previous.attachments !== JSON.stringify(attachmentsInfo) || previous.team_plan !== team) {
           throw requestError(409, 'That message ID belongs to different content.');
         }
         return { message: transcript(previous) };
       }
-      if ((await accounts())[persona[dot.provider]]?.state !== 'connected') throw requestError(409, 'Connect this Dot’s provider in Accounts.');
+      if (plan) await teams.checkAccounts(plan);
+      if (!connected(dot, await profiles())) throw requestError(409, 'Connect this Dot’s account in Board Accounts.');
       // Recheck after account status, since another tab can retry an operation while the CLI is checked.
       const current = lookup.get(board, id, client);
       if (current) {
-        if (current.text !== text || current.attachments !== JSON.stringify(attachmentsInfo)) throw requestError(409, 'That message ID belongs to different content.');
+        if (current.text !== text || current.attachments !== JSON.stringify(attachmentsInfo) || current.team_plan !== team) {
+          throw requestError(409, 'That message ID belongs to different content.');
+        }
         return { message: transcript(current) };
       }
       if (dotFor(board, id).closed) throw requestError(410, 'This Dot is closed.');
-      add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued');
+      add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued', team);
       const receipt = transcript(lookup.get(board, id, client));
       void advance(dot);
       return { message: receipt };
@@ -182,31 +206,38 @@ export function createTalk({ db, accounts, ask, files, settings }) {
         db.exec('BEGIN');
         try {
           ensure.run(board, fresh, rename(body.name), dot.provider, Date.now());
-          db.prepare('UPDATE dots SET model=?, effort=? WHERE board=? AND id=?').run(dot.model, dot.effort, board, fresh);
+          db.prepare('UPDATE dots SET model=?, effort=?, account=? WHERE board=? AND id=?')
+            .run(dot.model, dot.effort, dot.account, board, fresh);
           for (const row of history(dot)) {
-            add.run(board, fresh, randomUUID(), null, row.role, row.text, row.created, row.status, JSON.stringify(row.attachments), 'done');
+            add.run(board, fresh, randomUUID(), null, row.role, row.text, row.created, row.status, JSON.stringify(row.attachments), 'done', null);
           }
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
         return { ...publicDot(dotFor(board, fresh)), mode: 'transcript' };
       } else if (action === 'settings') {
-        const providers = await accounts();
+        const available = await profiles();
+        const option = (id, provider, label, account = null) => ({
+          id, provider, label, account, default_effort: 'default',
+          efforts: (provider === 'codex' ? ['default', 'low', 'medium', 'high'] : ['default']).map(id => ({ id })),
+        });
         const models = Object.entries(persona)
-          .filter(([provider, account]) => provider === dot.provider || providers[account].state === 'connected')
-          .map(([provider]) => ({
-            id: provider + '-default', provider,
-            label: provider === 'codex' ? 'ChatGPT default' : providers.claude.model || 'Claude account default',
-            default_effort: 'default',
-            efforts: (provider === 'codex' ? ['default', 'low', 'medium', 'high'] : ['default']).map(id => ({ id })),
-          }));
-        if (!body) return { models, model: dot.provider + '-default', effort: dot.effort };
+          .map(([provider, key]) => option(provider + '-default', provider, (key === 'claude' ? 'Claude' : 'ChatGPT') + ' default'));
+        for (const profile of available.filter(item => item.state === 'connected' || item.id === dot.account)) {
+          const provider = profile.provider === 'claude' ? 'claude' : 'codex';
+          const service = profile.provider === 'claude' ? 'Claude' : 'ChatGPT';
+          const label = (profile.name === service ? service : service + ' · ' + profile.name) + (profile.state === 'connected' ? '' : ' (signed out)');
+          models.push(option('account:' + profile.id, provider, label, profile.id));
+        }
+        if (!body) return {
+          models, model: dot.account ? 'account:' + dot.account : dot.provider + '-default', effort: dot.effort,
+        };
         const selected = models.find(model => model.id === body.model && model.efforts.some(level => level.id === body.effort));
         if (!selected) {
           throw requestError(400, 'Choose a model and supported effort.');
         }
         if (active.has(key(dot))) throw requestError(409, 'Wait for the Dot to finish before changing its provider.');
-        db.prepare("UPDATE dots SET provider=?, model='default', effort=? WHERE board=? AND id=?")
-          .run(selected.provider, body.effort, board, id);
+        db.prepare("UPDATE dots SET provider=?, model='default', effort=?, account=? WHERE board=? AND id=?")
+          .run(selected.provider, body.effort, selected.account, board, id);
       } else throw requestError(404, 'Dot action unavailable.');
       return publicDot(dotFor(board, id));
     },

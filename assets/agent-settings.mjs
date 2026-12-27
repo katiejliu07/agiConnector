@@ -1,6 +1,7 @@
 import { routingDefaults } from './multiagent-defaults.mjs';
 import { workerPath, workerRequest } from './worker-api.mjs';
 import { isManagedWorker } from './worker-tree.mjs';
+import { loadProfiles, profileLabel } from './local-accounts.mjs';
 
 const models = {
   codex: [['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.1-sol', 'GPT-6.1 Sol']],
@@ -8,13 +9,14 @@ const models = {
 };
 
 export function createAgentSettings({ boardId, onApply, onOpenTerminal, request = workerRequest,
-  editable = true, canOpenTerminal = () => true }) {
+  editable = true, local = false, canOpenTerminal = () => true }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'agent-settings-dialog';
   dialog.setAttribute('aria-labelledby', 'agent-settings-title');
   dialog.innerHTML = `<form class="agent-settings-form">
     <header><div><p class="agent-settings-provider"></p><h2 id="agent-settings-title">Agent settings</h2></div><button type="button" data-close aria-label="Close agent settings">×</button></header>
     <p class="agent-settings-current" aria-live="polite"></p>
+    <label class="agent-account-field" hidden>Account<select name="accountId"></select></label>
     <label>Model<select name="model" required></select></label>
     <label>Effort<select name="reasoning_effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high (xhigh)</option><option value="max">Maximum</option></select></label>
     <label class="agent-speed-field">Speed<select name="speed"><option value="normal">Normal</option><option value="fast">Fast</option><option value="ultrafast">Ultrafast</option></select></label>
@@ -41,7 +43,15 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     if (worker) state.worker = worker;
     resume.hidden = !state.managed || state.worker?.resumable !== true;
     resume.disabled = !!(state.saving || state.resuming);
+    if (state.managed && local) {
+      current.textContent = state.worker ? [state.worker.status, state.worker.account].filter(Boolean).join(' · ') : 'Loading worker…';
+      return;
+    }
     if (!state.managed) {
+      if (local) {
+        current.textContent = 'Save your changes, then choose Open with saved settings.';
+        return;
+      }
       current.textContent = state.provider === 'codex' ? 'Save your changes, then choose Open with saved settings.' :
         'The open native CLI controls its current settings.';
       return;
@@ -134,9 +144,10 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const state = active;
-    if (!editable || !state || state.saving || state.resuming) return;
+    if (!editable || !state || (local && state.managed) || state.saving || state.resuming) return;
     if (!isCurrent(state)) return close();
     const settings = { provider: state.provider, model: form.elements.model.value, reasoning_effort: form.elements.reasoning_effort.value, speed: state.provider === 'codex' ? form.elements.speed.value : 'normal' };
+    if (local) settings.accountId = form.elements.accountId.value;
     state.saving = true; launch.disabled = true; save.disabled = true; resume.disabled = true; feedback.textContent = 'Saving…';
     try {
       const result = await request(state.path, { data: settings, signal: state.controller.signal });
@@ -164,14 +175,23 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       const path = managed ? workerPath(board, agent.values.agent_run, agent.values.agent_worker) : '/boards/' + encodeURIComponent(board) + '/agents/' + encodeURIComponent(agent.id);
       const state = { agent, provider, managed, board, path: path + '/settings', controller: new AbortController() };
       active = state; dirty = false; save.disabled = false; feedback.textContent = '';
+      const report = local && managed;
       terminal.disabled = !canOpenTerminal(agent);
-      save.hidden = !editable;
-      launch.hidden = !editable || managed || provider !== 'codex';
+      terminal.textContent = report ? 'Open worker report' : 'Open terminal';
+      save.hidden = !editable || report;
+      launch.hidden = !editable || managed || (!local && provider !== 'codex');
       launch.disabled = false;
       dialog.querySelector('h2').textContent = agent.title || 'Agent settings';
-      dialog.querySelector('.agent-settings-provider').textContent = provider === 'claude' ? 'Claude Code' : 'Codex';
-      dialog.querySelector('.agent-speed-field').hidden = provider !== 'codex';
-      effect.textContent = managed ? 'Changes apply on the next managed turn. Current work keeps running.' : 'Launch settings for this agent. An already open native CLI keeps its current settings until a new session starts.';
+      dialog.querySelector('.agent-settings-provider').textContent = provider === 'claude' ? (local ? 'Claude' : 'Claude Code') : 'Codex';
+      const accountField = form.querySelector('.agent-account-field');
+      accountField.hidden = !local || managed;
+      form.elements.accountId.replaceChildren(new Option('Default connected account', ''));
+      const modelFields = local && provider === 'claude';
+      form.elements.model.closest('label').hidden = report || modelFields;
+      form.elements.reasoning_effort.closest('label').hidden = report || modelFields;
+      dialog.querySelector('.agent-speed-field').hidden = report || provider !== 'codex';
+      effect.textContent = report ? 'This worker reports to Root. Open its report to see the assignment and result.' :
+        managed ? 'Changes apply on the next managed turn. Current work keeps running.' : 'Saved settings apply when you open a new session.';
       describeCurrent(state);
       form.elements.model.replaceChildren(new Option('Account default', 'default'),
         ...models[provider].map(([value, name]) => new Option(name, value)));
@@ -197,11 +217,24 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       if (!dialog.open) dialog.showModal();
       if (!editable) return;
       try {
-        const result = await request(managed ? path : state.path, { signal: state.controller.signal });
+        if (local && !managed) save.disabled = true;
+        const [result, profiles] = await Promise.all([
+          request(managed ? path : state.path, { signal: state.controller.signal }),
+          local && !managed ? loadProfiles() : [],
+        ]);
         if (!isCurrent(state)) return;
         describeCurrent(state, result.worker);
         const settings = result.settings || result.worker;
-        if (settings && !dirty) fill(settings);
+        if (settings && !dirty && !report) {
+          fill(settings);
+          if (local) {
+            const matching = profiles.filter(profile => profile.provider === (provider === 'codex' ? 'chatgpt' : 'claude') &&
+              (profile.state === 'connected' || profile.id === settings.accountId));
+            for (const profile of matching) form.elements.accountId.add(new Option(profileLabel(profile) + (profile.state === 'connected' ? '' : ' (signed out)'), profile.id));
+            form.elements.accountId.value = settings.accountId || '';
+          }
+        }
+        save.disabled = false;
       } catch (error) {
         if (isCurrent(state)) feedback.textContent = 'Saved settings could not be loaded. ' + error.message;
       } finally {

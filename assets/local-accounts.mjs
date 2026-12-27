@@ -6,114 +6,172 @@ const form = field('local-account-key-form');
 const link = field('account-login-url');
 const feedback = field('accounts-feedback');
 const labels = { chatgpt: 'ChatGPT', claude: 'Claude' };
-let check;
+export const profileLabel = profile => profile.name === labels[profile.provider]
+  ? profile.name : labels[profile.provider] + ' · ' + profile.name;
+let checking;
 let working = false;
 let polling;
+let selected;
 
 async function request(path, body) {
-  const write = body !== undefined;
-  const response = await fetch('/api/' + path, write ? {
+  const response = await fetch('/api/' + path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : {});
+  });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
 }
 
-function closePanel() {
-  panel.hidden = true;
-  link.hidden = true;
-  link.removeAttribute('href');
-  form.reset();
-  form.hidden = true;
+export async function loadProfiles() {
+  return (await request('profiles')).profiles;
 }
 
-function render(accounts) {
+function closePanel() {
+  selected = undefined;
+  panel.hidden = form.hidden = link.hidden = true;
+  link.removeAttribute('href');
+  form.reset();
+}
+
+function action(label, handler) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'button secondary';
+  button.textContent = label;
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function render(profiles) {
   const list = field('account-list');
   list.replaceChildren();
-  for (const [id, name] of Object.entries(labels)) {
-    const account = accounts[id];
+  for (const profile of profiles) {
     const row = document.createElement('div');
     row.className = 'account-card';
     const title = document.createElement('h3');
-    title.textContent = name;
+    title.textContent = profileLabel(profile);
     const state = document.createElement('span');
-    state.textContent = { connected: 'Connected', connecting: 'Signing in…', disconnected: 'Signed out', missing: 'Install Codex CLI' }[account.state];
+    state.textContent = { connected: 'Connected', connecting: 'Signing in…', disconnected: 'Signed out', missing: 'Install Codex CLI' }[profile.state];
     const actions = document.createElement('div');
-    if (account.state === 'connected' || account.state === 'connecting') {
-      const disconnect = document.createElement('button');
-      disconnect.type = 'button';
-      disconnect.className = 'button secondary';
-      disconnect.textContent = account.state === 'connecting' ? 'Cancel sign-in' : 'Disconnect';
-      disconnect.addEventListener('click', () => change('disconnect/' + id, {}));
-      actions.append(disconnect);
+    if (['connected', 'connecting'].includes(profile.state)) {
+      if (profile.state === 'connecting' && profile.url) actions.append(action('Continue sign-in', () => {
+        showChatgptLogin(profile.id);
+        link.href = profile.url;
+        link.hidden = false;
+        link.focus();
+      }));
+      actions.append(action(profile.state === 'connected' ? 'Disconnect' : 'Cancel sign-in', () =>
+        change(async () => { await request('profiles/' + profile.id + '/disconnect', {}); closePanel(); })));
+    } else if (profile.state !== 'missing') {
+      actions.append(action('Connect', () => open(profile.provider, profile)));
     }
+    actions.append(action('Rename', () => open(profile.provider, profile, true)));
     row.append(title, state, actions);
     list.append(row);
-    field(id === 'chatgpt' ? 'add-chatgpt-account' : 'add-claude-account').disabled =
-      account.state === 'connected' || account.state === 'connecting';
   }
-  const chat = accounts.chatgpt;
-  if (chat.state === 'connecting') {
-    if (chat.url) link.href = chat.url;
-    link.hidden = !chat.url;
-    if (dialog.open) polling = setTimeout(refreshAccounts, 1000);
-  } else {
-    if (!panel.hidden && form.hidden && chat.state === 'connected') closePanel();
-    if (chat.message && !working) feedback.textContent = chat.message;
+  const active = profiles.find(profile => profile.id === selected?.id);
+  if (selected?.waiting && active?.state === 'connecting') {
+    if (active.url) link.href = active.url;
+    link.hidden = !active.url;
+  } else if (selected?.waiting && active) {
+    feedback.textContent = active.state === 'connected' ? profileLabel(active) + ' connected.' : active.message || 'Sign-in did not finish.';
+    closePanel();
+  }
+  if (dialog.open && profiles.some(profile => profile.state === 'connecting')) {
+    polling = setTimeout(refreshAccounts, 1000);
   }
 }
 
 export function refreshAccounts() {
   clearTimeout(polling);
-  if (!check) {
-    check = request('accounts').then(render, error => {
-      feedback.textContent = error.message;
-    }).finally(() => { check = undefined; });
-  }
-  return check;
+  checking ??= loadProfiles().then(render, error => {
+    feedback.textContent = error.message;
+  }).finally(() => { checking = undefined; });
+  return checking;
 }
 
-async function change(path, data) {
+async function change(operation) {
   if (working) return;
-  working = controls.disabled = true;
+  controls.disabled = working = true;
+  const submit = field('local-account-submit');
+  submit.disabled = true;
   feedback.textContent = '';
   try {
-    await request(path, data);
-    if (check) await check;
-    if (path !== 'connect/chatgpt') closePanel();
+    await operation();
+    if (checking) await checking;
     await refreshAccounts();
   } catch (error) {
     feedback.textContent = error.message;
   } finally {
-    working = controls.disabled = false;
+    controls.disabled = working = submit.disabled = false;
   }
 }
 
-field('add-chatgpt-account').addEventListener('click', () => {
-  closePanel();
-  link.textContent = 'Open sign-in page';
-  field('account-login-title').textContent = 'Connect ChatGPT';
-  field('account-login-instructions').textContent = 'Finish sign-in in the browser opened by Codex on this computer.';
+async function connect(id, provider, key) {
+  await request('profiles/' + id + '/connect', provider === 'claude' ? { key } : {});
+  if (!selected) return;
+  if (provider === 'chatgpt') showChatgptLogin(id);
+  else closePanel();
+}
+
+function showChatgptLogin(id) {
+  selected = { id, waiting: true };
   panel.hidden = false;
-  change('connect/chatgpt', {});
-});
+  field('account-login-title').textContent = 'Connect ChatGPT';
+  field('account-login-instructions').textContent = 'Finish sign-in in the browser opened by Codex. Choose the ChatGPT account for this profile.';
+  link.textContent = 'Open sign-in page';
+  form.hidden = true;
+}
 
-field('add-claude-account').addEventListener('click', () => {
+function open(provider, profile, rename = false) {
+  if (working) return;
   closePanel();
-  field('account-login-title').textContent = 'Connect Claude';
-  field('account-login-instructions').textContent = 'Enter your Claude Console API key.';
-  link.href = 'https://platform.claude.com/settings/keys';
-  link.textContent = 'Get a Claude Console API key';
-  link.hidden = form.hidden = panel.hidden = false;
-  form.elements.key.focus();
-});
+  const create = !profile;
+  selected = { id: profile?.id, provider, rename };
+  panel.hidden = false;
+  field('account-login-title').textContent = rename ? 'Rename account' : (create ? 'Add ' : 'Connect ') + labels[provider];
+  field('account-login-instructions').textContent = !rename && provider === 'claude' ? 'Enter your Claude Console API key.' : '';
+  field('local-account-name-field').hidden = !create && !rename;
+  field('local-account-key-field').hidden = rename || provider !== 'claude';
+  form.elements.accountName.required = create || rename;
+  form.elements.accountName.value = profile?.name || '';
+  form.elements.key.required = !rename && provider === 'claude';
+  field('local-account-submit').textContent = rename ? 'Save name' : 'Connect account';
+  if (!rename && provider === 'claude') {
+    link.href = 'https://platform.claude.com/settings/keys';
+    link.textContent = 'Get a Claude Console API key';
+    link.hidden = false;
+  }
+  if (!create && provider === 'chatgpt' && !rename) {
+    change(() => connect(profile.id, provider));
+  } else {
+    form.hidden = false;
+    (create || rename ? form.elements.accountName : form.elements.key).focus();
+  }
+}
 
+for (const provider of Object.keys(labels)) {
+  field('add-' + provider + '-account').addEventListener('click', () => open(provider));
+}
 form.addEventListener('submit', event => {
   event.preventDefault();
+  if (!selected) return;
+  const { id, provider, rename } = selected;
+  const name = form.elements.accountName.value.trim();
   const key = form.elements.key.value.trim();
-  form.reset();
-  change('connect/claude', { key });
+  form.elements.key.value = '';
+  change(async () => {
+    if (rename) {
+      await request('profiles/' + id + '/rename', { name });
+      closePanel();
+      return;
+    }
+    const profileId = id || (await request('profiles', { provider, name })).profile.id;
+    if (selected) selected.id = profileId;
+    field('local-account-name-field').hidden = true;
+    form.elements.accountName.required = false;
+    await connect(profileId, provider, key);
+  });
 });
 field('cancel-account-login').addEventListener('click', closePanel);
 dialog.addEventListener('close', () => { clearTimeout(polling); closePanel(); });

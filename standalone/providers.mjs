@@ -178,10 +178,20 @@ export function createProviders({
     }
   }
 
+  const claudeStatus = () => claude
+    ? { state: 'connected', model: claude.model } : { state: 'disconnected' };
+
   return {
+    status(provider) {
+      return provider === 'chatgpt' ? chatgptStatus() : Promise.resolve(claudeStatus());
+    },
+
     async accounts() {
-      const chatgpt = await chatgptStatus();
-      return { chatgpt, claude: claude ? { state: 'connected', model: claude.model } : { state: 'disconnected' } };
+      return { chatgpt: await chatgptStatus(), claude: claudeStatus() };
+    },
+
+    cancelLogin() {
+      login?.controller.abort();
     },
 
     connectChatgpt() {

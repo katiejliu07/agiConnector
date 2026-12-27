@@ -86,7 +86,7 @@ export function createDotManager(root, select, report, { singleDot = false, tran
   label.append(input);
   const modelFields = node('fieldset', '', 'talk-dot-model-fields');
   const modelField = node('div', '', 'talk-dot-field');
-  const modelLabel = node('label', 'Model');
+  const modelLabel = node('label', 'Model and account');
   const modelSelect = node('select');
   modelSelect.id = 'talk-dot-model';
   modelLabel.htmlFor = modelSelect.id;

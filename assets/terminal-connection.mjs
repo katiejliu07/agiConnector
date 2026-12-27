@@ -195,8 +195,10 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
         };
         composer.bind(state.session);
       }
-      state.resize = resizeQueue(size => sessionRequest(base + '/resize', size, signal));
-      term.onResize(({ cols, rows }) => state.resize.write({ cols, rows }));
+      if (!connection.report) {
+        state.resize = resizeQueue(size => sessionRequest(base + '/resize', size, signal));
+        term.onResize(({ cols, rows }) => state.resize.write({ cols, rows }));
+      }
       state.observer = new ResizeObserver(() => {
         if (mount.offsetWidth && mount.offsetHeight) fit.fit();
       });
@@ -216,7 +218,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       const assertSize = () => {
         if (!mount.offsetWidth || performance.now() - asserted < 1500) return;
         asserted = performance.now();
-        state.resize.write({ cols: term.cols, rows: term.rows });
+        state.resize?.write({ cols: term.cols, rows: term.rows });
       };
       pane.addEventListener('focusin', assertSize, { signal });
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') assertSize(); }, { signal });
@@ -232,7 +234,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
         state.ended = true;
         state.stream.close();
         term.options.disableStdin = true;
-        status.textContent = name + ' · Session ended';
+        status.textContent = name + (connection.report ? ' · Worker report' : ' · Session ended');
         onExit?.(JSON.parse(event.data));
       });
       state.stream.addEventListener('error', () => {
@@ -269,7 +271,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       status.textContent = name + ' · Preview';
       return;
     }
-    const provider = savedSettings ? 'codex' : providerFor(agent);
+    const provider = providerFor(agent);
     const run = agent.values.agent_run;
     const worker = agent.values.agent_worker;
     const reference = run && worker ? { run, worker } : {};
