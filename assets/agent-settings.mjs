@@ -2,6 +2,7 @@ import { routingDefaults } from './multiagent-defaults.mjs';
 import { workerPath, workerRequest } from './worker-api.mjs';
 import { isManagedWorker } from './worker-tree.mjs';
 import { loadProfiles, profileLabel } from './local-accounts.mjs';
+import { providerFor } from './terminal-connection.mjs';
 
 const models = {
   codex: [['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.1-sol', 'GPT-6.1 Sol']],
@@ -169,7 +170,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     async open(agent) {
       clearTimeout(active?.timer);
       active?.controller.abort();
-      const provider = agent.values?.agent_provider === 'claude' ? 'claude' : 'codex';
+      const provider = local ? providerFor(agent) : agent.values?.agent_provider === 'claude' ? 'claude' : 'codex';
       const managed = isManagedWorker(agent);
       const board = boardId();
       const path = managed ? workerPath(board, agent.values.agent_run, agent.values.agent_worker) : '/boards/' + encodeURIComponent(board) + '/agents/' + encodeURIComponent(agent.id);

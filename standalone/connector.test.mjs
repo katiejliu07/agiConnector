@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createProviders } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
 
@@ -327,6 +330,11 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   await call('/api/profiles/' + claudeA + '/disconnect', {});
   await call('/api/chat', { provider: 'claude', accountId: claudeA, messages: [message] }, 409);
   assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeB, messages: [message] })).answer, 'Mock account reply fixture-b');
+  await writeFile(join(state, 'endpoint.json'), JSON.stringify({ origin, sessionToken }));
+  const shell = promisify(execFile);
+  await assert.rejects(shell(process.execPath, [fileURLToPath(new URL('./cli.mjs', import.meta.url)), 'chat', 'claude', message.content], {
+    env: { ...process.env, AGICONNECTOR_HOME: state },
+  }), error => error.code === 1 && error.stderr.trim() === 'Reconnect Claude in Board Accounts.');
 
   const board = '/superintellegence/api/board-workers/boards/team-test';
   const talk = board + '/talk';

@@ -70,7 +70,7 @@ async function main() {
   if (action === 'chat') {
     const content = words.join(' ').trim();
     if (!content) throw Error('Provide a message.');
-    const { answer } = await call('chat', { provider, messages: [{ role: 'user', content }] });
+    const { answer } = await call('chat', { provider, accountId: provider, messages: [{ role: 'user', content }] });
     console.log(answer);
     return;
   }

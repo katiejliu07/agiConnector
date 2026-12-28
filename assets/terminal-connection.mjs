@@ -53,8 +53,8 @@ export async function terminalRequest(path, data, signal, service = endpoint, ke
   return response.json();
 }
 
-function providerFor(agent) {
-  if (['codex', 'claude'].includes(agent.values.agent_provider)) return agent.values.agent_provider;
+export function providerFor(agent) {
+  if (['codex', 'claude'].includes(agent.values?.agent_provider)) return agent.values.agent_provider;
   try {
     if (JSON.parse(localStorage.getItem('lambda.board.multiagent.routing'))?.prefer === 'claude') return 'claude';
   } catch {}

@@ -90,8 +90,7 @@ function inputField(name, label, value, { options, max, text }) {
   } else {
     input.type = text ? 'text' : 'number';
     if (text) input.maxLength = 120;
-    else { input.min = 1; input.max = max; }
-    input.required = true;
+    else { input.min = 1; input.max = max; input.required = true; }
   }
   input.value = value;
   field.append(caption, input);
@@ -135,7 +134,7 @@ function initRouting() {
   }
   const concurrency = document.createElement('p');
   concurrency.className = 'quiet';
-  concurrency.textContent = 'Concurrency is unrestricted. New agents start immediately; the worker budget is a planning target.';
+  concurrency.textContent = 'Local Talk can run up to four workers per team.';
   $('routing-defaults').append(concurrency);
   renderDiagram();
   workerRequest('/settings').then(({ settings: values }) => {
