@@ -43,7 +43,8 @@ test('the gateway serves and protects the original Board workspace backend', asy
   assert.equal(workspaces[0].name, 'Fresh workspace');
 });
 
-test('a fresh installation can connect and chat with each provider independently', async t => {
+test('a fresh installation can use both provider connections without mixing credentials', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-providers-'));
   let codexConnected = false;
   let loginChecks = 0;
   let finishLogin;
@@ -51,6 +52,7 @@ test('a fresh installation can connect and chat with each provider independently
   const mockKey = ['sk', 'ant', 'local_test_key_only'].join('-');
   const loginUrl = 'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test';
   const accounts = createProviders({
+    state,
     async runCodex(args, options) {
       if (args.join(' ') === 'login status') {
         loginChecks++;
@@ -94,8 +96,11 @@ test('a fresh installation can connect and chat with each provider independently
       return Response.json({ content: [{ type: 'text', text: 'Claude reply' }] });
     },
   });
-  const { server, origin, sessionToken } = await startConnector({ port: 0, providers: accounts });
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state, providers: accounts });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
   const app = (path, body, headers = {}) => fetch(origin + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
@@ -136,13 +141,24 @@ test('a fresh installation can connect and chat with each provider independently
   assert.equal((await status()).claude.state, 'disconnected');
 
   assert.equal((await app('/api/connect/claude', { key: 'incorrect' })).status, 400);
-  assert.equal((await app('/api/connect/claude', { key: mockKey })).status, 200);
+  assert.equal((await app('/api/profiles/claude/connect', { key: mockKey })).status, 200);
   assert.deepEqual((await status()).claude, { state: 'connected', model: 'claude-sonnet-test' });
+  const { profiles } = await (await app('/api/profiles')).json();
+  assert.deepEqual(profiles.map(({ id, state }) => [id, state]), [
+    ['chatgpt', 'connected'], ['claude', 'connected'],
+  ]);
+  assert(!JSON.stringify(profiles).includes(mockKey));
   const claudePrompt = {
-    provider: 'claude',
+    provider: 'claude', accountId: 'claude',
     messages: [...prompt.messages, { role: 'assistant', content: 'Hi' }, { role: 'user', content: 'Follow up' }],
   };
-  assert.deepEqual(await (await app('/api/chat', claudePrompt)).json(), { answer: 'Claude reply' });
+  const replies = await Promise.all([app('/api/chat', { ...prompt, accountId: 'chatgpt' }), app('/api/chat', claudePrompt)]);
+  assert.deepEqual(replies.map(response => response.status), [200, 200]);
+  assert.deepEqual(await Promise.all(replies.map(response => response.json())), [
+    { answer: 'ChatGPT reply' }, { answer: 'Claude reply' },
+  ]);
+  assert.equal((await app('/api/chat', { ...prompt, accountId: 'claude' })).status, 400);
+  assert.equal((await app('/api/chat', { ...claudePrompt, accountId: 'chatgpt' })).status, 400);
   for (const [statusCode, expected, guidance] of [
     [429, 429, /after 15 seconds/], [529, 503, /temporarily unavailable/], [403, 403, /workspace access/],
   ]) {

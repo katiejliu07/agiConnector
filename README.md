@@ -17,6 +17,8 @@ Open the full Board link printed by `npm start` in a browser on the same compute
 
 In the browser, open **Boards → Multiagent settings → Accounts**. Connect the default ChatGPT or Claude account, or use **Add ChatGPT** and **Add Claude** to create as many named profiles as you need. Each profile signs in separately. In **Talk**, open the Dot’s settings and choose **Model and effort** to select a named account for that Dot. For a native AI terminal, choose an account in the agent’s settings and select **Open with saved settings**.
 
+You can keep ChatGPT and Claude connected in the same local installation. Dots and team workers can reuse a connected profile without signing in again. To use both providers in one team, open **Run team** and choose the connected account for each worker. Each request uses the credentials of its selected profile. Your GitHub login controls access to the repository and is separate from these AI connections.
+
 The commands below manage the original ChatGPT and Claude profiles from a second terminal.
 
 **ChatGPT.** Install the latest [official Codex CLI](https://learn.chatgpt.com/docs/cli). Check that `codex --version` works. On Windows use the standalone native executable, or set `AGICONNECTOR_CODEX_BIN` to its full path.
