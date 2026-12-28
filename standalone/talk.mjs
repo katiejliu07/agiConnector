@@ -6,7 +6,7 @@ const persona = { codex: 'chatgpt', claude: 'claude' };
 const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
 const uuid = /^[a-f0-9-]{36}$/i;
 const essentials = 'seq, id, client_id, role, text, created, status, error, attachments';
-const transcript = ({ team_plan, ...row }) => ({ ...row, attachments: JSON.parse(row.attachments) });
+const transcript = ({ team_plan, reply_to, ...row }) => ({ ...row, attachments: JSON.parse(row.attachments) });
 
 export function createTalk({ db, profiles, ask, files, settings, teams }) {
   db.exec(`
@@ -27,9 +27,14 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
   if (!db.prepare('PRAGMA table_info(dots)').all().some(column => column.name === 'account')) {
     db.exec('ALTER TABLE dots ADD COLUMN account TEXT');
   }
-  if (!db.prepare('PRAGMA table_info(talk)').all().some(column => column.name === 'team_plan')) {
+  const talkColumns = new Set(db.prepare('PRAGMA table_info(talk)').all().map(column => column.name));
+  if (!talkColumns.has('team_plan')) {
     db.exec('ALTER TABLE talk ADD COLUMN team_plan TEXT');
   }
+  if (!talkColumns.has('reply_to')) {
+    db.exec('ALTER TABLE talk ADD COLUMN reply_to INTEGER');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS talk_turn_order ON talk(board,dot,COALESCE(reply_to,seq),seq)');
   const active = new Map();
   let closed = false;
   const key = dot => dot.board + '/' + dot.id;
@@ -39,8 +44,8 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
   });
   const read = db.prepare('SELECT * FROM dots WHERE board=? AND id=?');
   const ensure = db.prepare('INSERT OR IGNORE INTO dots(board,id,name,provider,created) VALUES(?,?,?,?,?)');
-  const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch,team_plan)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+  const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch,team_plan,reply_to)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
   const completed = db.prepare("UPDATE talk SET dispatch='done', status=?, error=? WHERE id=?");
   const lookup = db.prepare('SELECT ' + essentials + ', team_plan FROM talk WHERE board=? AND dot=? AND client_id=?');
   const connected = (dot, available) => available.some(profile => profile.provider === persona[dot.provider] &&
@@ -55,13 +60,14 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
   }
 
   function history(dot) {
-    return db.prepare('SELECT ' + essentials + ' FROM talk WHERE board=? AND dot=? ORDER BY seq DESC LIMIT 150')
-      .all(dot.board, dot.id).reverse().map(transcript);
+    return db.prepare('SELECT ' + essentials + ', reply_to FROM talk WHERE board=? AND dot=? ORDER BY seq DESC LIMIT 150')
+      .all(dot.board, dot.id).reverse();
   }
 
   function providerContext(dot, next) {
-    const previous = db.prepare(`SELECT ${essentials} FROM talk WHERE board=? AND dot=? AND seq<? AND
-       (role='assistant' OR (role='user' AND status='seen')) ORDER BY seq DESC LIMIT 24`)
+    // A reply can be saved after later messages enter the queue. Order provider context by turns.
+    const previous = db.prepare(`SELECT ${essentials} FROM talk WHERE board=? AND dot=? AND COALESCE(reply_to,seq)<? AND
+       (role='assistant' OR (role='user' AND status='seen')) ORDER BY COALESCE(reply_to,seq) DESC, seq DESC LIMIT 24`)
       .all(dot.board, dot.id, next.seq).reverse().map(transcript);
     while (previous[0]?.role === 'assistant') previous.shift();
     const turns = previous.concat(transcript(next)).map(row => ({
@@ -108,7 +114,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       db.exec('BEGIN');
       try {
         completed.run('seen', '', next.id);
-        add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done', null);
+        add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done', null, next.seq);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     } catch (error) {
@@ -135,7 +141,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       if (!action) {
         const available = await profiles();
         let ready = connected(dot, available);
-        const messages = history(dot);
+        const messages = history(dot).map(transcript);
         const other = dot.provider === 'codex' ? 'claude' : 'codex';
         if (id === 'primary' && !ready && !dot.account && !messages.length &&
             available.some(profile => profile.provider === persona[other] && profile.state === 'connected')) {
@@ -186,7 +192,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         return { message: transcript(current) };
       }
       if (dotFor(board, id).closed) throw requestError(410, 'This Dot is closed.');
-      add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued', team);
+      add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued', team, null);
       const receipt = transcript(lookup.get(board, id, client));
       void advance(dot);
       return { message: receipt };
@@ -220,8 +226,11 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
           ensure.run(board, fresh, rename(body.name), dot.provider, Date.now());
           db.prepare('UPDATE dots SET model=?, effort=?, account=? WHERE board=? AND id=?')
             .run(dot.model, dot.effort, dot.account, board, fresh);
+          const copied = new Map();
           for (const row of history(dot)) {
-            add.run(board, fresh, randomUUID(), null, row.role, row.text, row.created, row.status, JSON.stringify(row.attachments), 'done', null);
+            const entry = add.run(board, fresh, randomUUID(), null, row.role, row.text, row.created, row.status,
+              row.attachments, 'done', null, copied.get(row.reply_to) ?? null);
+            copied.set(row.seq, entry.lastInsertRowid);
           }
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }

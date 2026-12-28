@@ -249,10 +249,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const { origin, sessionToken } = connector;
     await writeFile(join(state, 'endpoint.json'), JSON.stringify({ origin, sessionToken }) + '\n', { mode: 0o600 });
     console.log('Open the local Board in your browser:\n' + origin + '/board/#session=' + sessionToken);
-    const stop = () => {
-      connector.server.close();
+    let stopping = false;
+    const stop = async () => {
+      if (stopping) return;
+      stopping = true;
+      const closed = new Promise(done => connector.server.close(done));
       connector.server.closeAllConnections();
-      board.close();
+      await Promise.all([closed, board.close()]);
+      if (process.platform === 'win32') {
+        // ConPTY can leave native handles open after the server and its state are closed.
+        setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
+      }
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);

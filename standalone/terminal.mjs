@@ -23,9 +23,10 @@ async function windowsCodex(executable) {
   return executable;
 }
 
-export function createTerminals({ state, resolveAccount, ask }) {
+export function createTerminals({ state, resolveAccount, ask, spawnTerminal = spawn }) {
   const sessions = new Map();
   const known = new Map();
+  let closed = false;
 
   function push(session, type, value) {
     const event = 'event: ' + type + '\ndata: ' + JSON.stringify(value) + '\n\n';
@@ -56,9 +57,10 @@ export function createTerminals({ state, resolveAccount, ask }) {
   function claudeTerminal(session, accountId) {
     let history = [];
     let buffer = '';
+    let pasting = false;
     let active;
     const prompt = () => push(session, 'output', '\r\n> ');
-    push(session, 'output', 'Claude · local account terminal\r\n');
+    push(session, 'output', '\x1b[?2004hClaude · local account terminal\r\n');
     prompt();
     async function send(text) {
       const controller = new AbortController();
@@ -85,13 +87,25 @@ export function createTerminals({ state, resolveAccount, ask }) {
         if (value === '\x03') {
           active?.abort();
           buffer = '';
+          pasting = false;
           if (!active) prompt();
           return;
         }
         if (active) return;
-        const text = value.replace(/\x1b\[2(?:00|01)~/g, '');
-        for (const char of text) {
-          if (char === '\r' || char === '\n') {
+        const input = value.replace(/\r\n/g, '\r');
+        for (const char of input.match(/\x1b\[2(?:00|01)~|./gsu) || []) {
+          if (char === '\x1b[200~') {
+            pasting = true;
+          } else if (char === '\x1b[201~') {
+            pasting = false;
+          } else if (char === '\r' || char === '\n') {
+            if (pasting) {
+              if (buffer.length < 16000) {
+                buffer += '\n';
+                push(session, 'output', '\r\n');
+              }
+              continue;
+            }
             if (buffer.trim()) {
               const line = buffer.trim();
               buffer = '';
@@ -111,6 +125,35 @@ export function createTerminals({ state, resolveAccount, ask }) {
     };
   }
 
+  async function nativeLaunch(mode, board, profile, settings) {
+    const windows = process.platform === 'win32';
+    const cwd = join(state, 'workspaces', board);
+    const codexHome = join(profile?.directory || state, 'codex');
+    await mkdir(cwd, { recursive: true, mode: 0o700 });
+    await mkdir(codexHome, { recursive: true, mode: 0o700 });
+    const nativeShell = windows ? 'powershell.exe' : (isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh');
+    const executable = mode === 'shell' ? nativeShell : process.env.AGICONNECTOR_CODEX_BIN || (windows ? 'codex.exe' : 'codex');
+    const args = mode === 'shell' ? (windows ? ['-NoLogo', '-NoProfile'] : [])
+      : ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '-c', 'cli_auth_credentials_store="file"'];
+    if (mode === 'codex' && settings) {
+      if (settings.model !== 'default') args.push('--model', settings.model);
+      args.push('-c', 'model_reasoning_effort="' + settings.reasoning_effort + '"');
+      if (['fast', 'ultrafast'].includes(settings.speed)) args.push('-c', 'service_tier="' + settings.speed + '"');
+    }
+    if (process.platform === 'darwin') {
+      const helper = fileURLToPath(new URL('../node_modules/node-pty/prebuilds/darwin-' + process.arch + '/spawn-helper', import.meta.url));
+      await chmod(helper, 0o755).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    }
+    const command = mode === 'codex' && windows ? await windowsCodex(executable) : executable;
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
+      TERM: 'xterm-256color', CODEX_HOME: codexHome,
+    };
+    return { command, args, options: { name: 'xterm-256color', cols: 80, rows: 24, cwd, env,
+      ...(windows && { useConptyDll: true }),
+    } };
+  }
+
   async function start(data, settings) {
     const mode = data?.mode || data?.provider || 'codex';
     if (!['shell', 'codex', 'claude'].includes(mode)) throw requestError(400, 'Choose a local shell, ChatGPT, or Claude.');
@@ -120,49 +163,29 @@ export function createTerminals({ state, resolveAccount, ask }) {
     const key = [board, agent, mode].join('/');
     const existing = sessions.get(known.get(key));
     if (existing && !existing.ended && !data?.launchWithSettings) return { session: existing.id };
-    if ([...sessions.values()].filter(session => !session.ended).length >= 20) throw requestError(429, 'Close a terminal before opening another.');
     const profile = mode !== 'shell' && await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
+    let launch;
+    try { if (mode !== 'claude') launch = await nativeLaunch(mode, board, profile, settings); }
+    catch { throw requestError(503, 'Could not prepare the local terminal. Check the CLI and run npm ci in this checkout.'); }
+    if (closed) throw requestError(503, 'The backend is shutting down.');
+    // Check for a session after filesystem or sign-in work. Spawn and register without yielding.
     const current = sessions.get(known.get(key));
     if (current && !current.ended && !data?.launchWithSettings) return { session: current.id };
-    stop(current);
+    if ([...sessions.values()].filter(session => session !== current && !session.ended).length >= 20) {
+      throw requestError(429, 'Close a terminal before opening another.');
+    }
     const session = { id: randomUUID(), key, streams: new Set(), buffer: '' };
-    if (mode === 'claude') {
-      session.process = claudeTerminal(session, profile.id);
-    } else {
-      const cwd = join(state, 'workspaces', board);
-      const codexHome = join(profile?.directory || state, 'codex');
-      await mkdir(cwd, { recursive: true, mode: 0o700 });
-      await mkdir(codexHome, { recursive: true, mode: 0o700 });
-      const nativeShell = process.platform === 'win32' ? 'powershell.exe' : (isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh');
-      const executable = mode === 'shell' ? nativeShell : process.env.AGICONNECTOR_CODEX_BIN || (process.platform === 'win32' ? 'codex.exe' : 'codex');
-      const args = mode === 'shell' ? (process.platform === 'win32' ? ['-NoLogo', '-NoProfile'] : [])
-        : ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '-c', 'cli_auth_credentials_store="file"'];
-      if (mode === 'codex' && settings) {
-        if (settings.model !== 'default') args.push('--model', settings.model);
-        args.push('-c', 'model_reasoning_effort="' + settings.reasoning_effort + '"');
-        if (['fast', 'ultrafast'].includes(settings.speed)) args.push('-c', 'service_tier="' + settings.speed + '"');
-      }
-      const env = {
-        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
-        TERM: 'xterm-256color', CODEX_HOME: codexHome,
-      };
-      try {
-        if (process.platform === 'darwin') {
-          const helper = fileURLToPath(new URL('../node_modules/node-pty/prebuilds/darwin-' + process.arch + '/spawn-helper', import.meta.url));
-          await chmod(helper, 0o755).catch(error => { if (error.code !== 'ENOENT') throw error; });
-        }
-        const command = mode === 'codex' && process.platform === 'win32' ? await windowsCodex(executable) : executable;
-        session.process = spawn(command, args, { name: 'xterm-256color', cols: 80, rows: 24, cwd, env,
-          ...(process.platform === 'win32' && { useConptyDll: true }),
-        });
-      } catch {
-        throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.');
-      }
+    if (launch) {
+      try { session.process = spawnTerminal(launch.command, launch.args, launch.options); }
+      catch { throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.'); }
       session.process.onData(value => push(session, 'output', value));
       session.process.onExit(({ exitCode }) => end(session, exitCode));
+    } else {
+      session.process = claudeTerminal(session, profile.id);
     }
     known.set(key, session.id);
     sessions.set(session.id, session);
+    stop(current);
     return { session: session.id };
   }
 
@@ -220,6 +243,7 @@ export function createTerminals({ state, resolveAccount, ask }) {
       return { ok: true };
     },
     close() {
+      closed = true;
       for (const session of sessions.values()) stop(session);
     },
   };

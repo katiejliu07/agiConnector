@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createProviders } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
+import { createTerminals } from './terminal.mjs';
 
 const basicExecHelp = [
   '  -s, --sandbox <MODE>', '      --skip-git-repo-check', '      --ephemeral',
@@ -402,4 +403,92 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   await until(() => call(board), value => value.runs.length === 4 && value.runs[0].workers[0].status === 'running');
   await call(talk + '/stop', {});
   await until(() => call(board), value => value.runs[0].workers[0].status === 'stopped');
+});
+
+test('queued Talk follow-ups and forks receive replies in turn order', { timeout: 15000 }, async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-queue-'));
+  const release = Promise.withResolvers();
+  const forkContext = Promise.withResolvers();
+  const followUpContext = Promise.withResolvers();
+  const providers = {
+    status: async () => ({ state: 'connected' }),
+    async chat(provider, messages) {
+      const subject = messages.at(-1).content;
+      if (subject === 'First question') {
+        await release.promise;
+        return 'Earlier answer: 47';
+      }
+      const context = messages.map(message => message.content);
+      if (subject === 'Continue from that answer') followUpContext.resolve(context);
+      else forkContext.resolve(context);
+      return 'Follow-up answer';
+    },
+  };
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state, providers });
+  t.after(async () => {
+    release.resolve();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
+  async function post(path, body) {
+    const response = await fetch(origin + path, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' },
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  }
+  const dots = '/board/api/dots/queued-board';
+  const primary = dots + '/primary/messages';
+  await post(primary, { client_id: randomUUID(), text: 'First question' });
+  await post(primary, { client_id: randomUUID(), text: 'Continue from that answer' });
+  release.resolve();
+  const expected = ['First question', 'Earlier answer: 47', 'Continue from that answer'];
+  assert.deepEqual(await followUpContext.promise, expected);
+  const fork = await post(dots + '/primary/fork', { client_id: randomUUID(), name: 'Queued fork' });
+  await post(dots + '/' + fork.id + '/messages', { client_id: randomUUID(), text: 'Check the forked context' });
+  assert.deepEqual(await forkContext.promise, [...expected, 'Follow-up answer', 'Check the forked context']);
+});
+
+test('simultaneous browser panes opening the same shell share one session', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-shell-'));
+  let launches = 0;
+  let stops = 0;
+  const terminal = createTerminals({ state, spawnTerminal() {
+    launches++;
+    return { onData() {}, onExit() {}, kill() { stops++; } };
+  } });
+  t.after(async () => {
+    terminal.close();
+    await rm(state, { recursive: true, force: true });
+  });
+  const spec = { mode: 'shell', board: 'same-board' };
+  const requests = await Promise.all(Array.from({ length: 4 }, () => terminal.start(spec)));
+  const ids = new Set(requests.map(request => request.session));
+  assert.equal(ids.size, 1);
+  assert.equal(launches, 1);
+  const replacement = await terminal.start({ ...spec, launchWithSettings: true });
+  assert(!ids.has(replacement.session));
+  assert.equal(launches, 2);
+  assert.equal(stops, 1);
+});
+
+test('Claude Terminal keeps a multiline paste together until Enter', async t => {
+  const sent = [];
+  const terminal = createTerminals({
+    resolveAccount: async () => ({ id: 'claude-profile' }),
+    async ask(provider, messages, signal, options) {
+      sent.push({ provider, text: messages.at(-1).content, account: options.accountId });
+      return 'Reply';
+    },
+  });
+  t.after(() => terminal.close());
+  const { session } = await terminal.start({ mode: 'claude' });
+  const write = data => terminal.handle({ method: 'POST' }, null, session, 'input', { data });
+  write('\x1b[200~first line\r\n');
+  write('second line\x1b[201~');
+  assert.deepEqual(sent, []);
+  write('\r');
+  assert.deepEqual(sent, [{ provider: 'claude', text: 'first line\nsecond line', account: 'claude-profile' }]);
 });
