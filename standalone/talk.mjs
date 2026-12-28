@@ -64,15 +64,23 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
        (role='assistant' OR (role='user' AND status='seen')) ORDER BY seq DESC LIMIT 24`)
       .all(dot.board, dot.id, next.seq).reverse().map(transcript);
     while (previous[0]?.role === 'assistant') previous.shift();
-    const context = previous.concat(transcript(next)).map(row => ({
-      role: row.role,
-      content: files.prompt(dot.board, row.text, row.attachments),
-      images: files.images(dot.board, row.attachments),
+    const turns = previous.concat(transcript(next)).map(row => ({
+      row, message: {
+        role: row.role,
+        content: files.prompt(dot.board, row.text, row.attachments),
+        images: files.images(dot.board, row.attachments),
+      },
     }));
-    while (context.length > 1 && context.reduce((size, row) => size + row.content.length, 0) > 30000) {
-      context.splice(0, 2);
+    while (turns.length > 1 && turns.reduce((size, turn) => size + turn.message.content.length, 0) > 30000) {
+      turns.splice(0, 2);
     }
-    return context;
+    const context = turns.map(turn => turn.message);
+    // File contents can inform a reply or a worker report. Only the Talk dialogue can launch a team.
+    const dialogue = turns.some(({ row }) => row.attachments.length > 0) ? turns.map(({ row }) => ({
+      role: row.role,
+      content: row.attachments.length ? row.text + '\n\n[Files attached]' : row.text,
+    })) : null;
+    return { context, dialogue };
   }
 
   async function advance(dot) {
@@ -84,14 +92,18 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
     active.set(key(dot), controller);
     db.prepare("UPDATE talk SET dispatch='active' WHERE id=?").run(next.id);
     try {
-      const context = providerContext(dot, next);
-      const objective = dot.id === 'primary' && teamGoal(next.text);
-      const answer = objective ? await teams.run({
-        board: dot.board, objective, supplied: JSON.parse(next.team_plan || 'null'),
-        rootProvider: persona[dot.provider], rootAccount: dot.account || undefined, rootEffort: dot.effort,
-        context, signal: controller.signal,
-      }) : await ask(persona[dot.provider], context, controller.signal,
-        { model: dot.model, effort: dot.effort, accountId: dot.account || undefined });
+      const { context, dialogue } = providerContext(dot, next);
+      const provider = persona[dot.provider];
+      const options = { model: dot.model, effort: dot.effort, accountId: dot.account || undefined };
+      const { signal } = controller;
+      const explicit = dot.id === 'primary' && teamGoal(next.text);
+      const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
+        : dot.id === 'primary' ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue)) : {};
+      const answer = decision.objective ? await teams.run({
+        board: dot.board, objective: decision.objective, supplied: decision.supplied,
+        rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
+        context, signal,
+      }) : decision.reply ?? await ask(provider, context, signal, options);
       if (closed || controller.signal.aborted) throw Error('Turn stopped.');
       db.exec('BEGIN');
       try {

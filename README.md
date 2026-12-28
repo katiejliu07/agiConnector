@@ -39,8 +39,8 @@ Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disco
 
 ## Run a local team
 
-1. In the main **Talk** conversation, click **Run team** or send a message such as `/team Review this dataset for ingestion issues and check its physical units`.
-2. In the team dialog, leave the assignments empty for Root to plan the team, or enter up to four roles and their assignments. Each worker can use Root’s account or a named account you’ve connected. Attach files to the Talk composer first to include them in the run.
+1. Ask Dot in the main **Talk** conversation in plain English. For example, “Have one worker check the ingestion plan and another review the physics checks for our fusion dataset.” Dot uses the conversation to pick up follow-ups and can also delegate clearly scoped work that benefits from parallel analysis.
+2. Attach files to your message to include them in the run. When Dot launches a team from the conversation, the workers use Root’s account. Use **Run team** to assign roles or choose a different account for a worker.
 3. Open **Dashboard** to see workers linked to Root. Open a worker’s report to see its assignment and findings. Root posts the combined result in Talk. **Stop** in Talk cancels the run.
 
 The same `npm start` process runs these teams. Workers analyze the goal and the attached content through the selected AI provider. The workers’ reports and run history are stored locally.
