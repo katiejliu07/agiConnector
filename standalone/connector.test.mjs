@@ -5,12 +5,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createProviders } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
+import { createTalk } from './talk.mjs';
 import { createTerminals } from './terminal.mjs';
 
 const basicExecHelp = [
@@ -44,6 +46,7 @@ test('the gateway serves and protects the original Board workspace backend', asy
 test('a fresh installation can connect and chat with each provider independently', async t => {
   let codexConnected = false;
   let finishLogin;
+  let claudeFailure;
   const mockKey = ['sk', 'ant', 'local_test_key_only'].join('-');
   const loginUrl = 'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test';
   const accounts = createProviders({
@@ -78,6 +81,7 @@ test('a fresh installation can connect and chat with each provider independently
       assert.equal(options.headers['x-api-key'], mockKey);
       if (url.pathname === '/v1/models') return Response.json({ data: [{ id: 'claude-sonnet-test' }] });
       assert.equal(url.pathname, '/v1/messages');
+      if (claudeFailure) return new Response(null, claudeFailure);
       assert.deepEqual(JSON.parse(options.body).messages, [
         { role: 'user', content: 'Hello' },
         { role: 'assistant', content: 'Hi' },
@@ -126,10 +130,28 @@ test('a fresh installation can connect and chat with each provider independently
   assert.equal((await app('/api/connect/claude', { key: 'incorrect' })).status, 400);
   assert.equal((await app('/api/connect/claude', { key: mockKey })).status, 200);
   assert.deepEqual((await status()).claude, { state: 'connected', model: 'claude-sonnet-test' });
-  assert.deepEqual(await (await app('/api/chat', {
+  const claudePrompt = {
     provider: 'claude',
     messages: [...prompt.messages, { role: 'assistant', content: 'Hi' }, { role: 'user', content: 'Follow up' }],
-  })).json(), { answer: 'Claude reply' });
+  };
+  assert.deepEqual(await (await app('/api/chat', claudePrompt)).json(), { answer: 'Claude reply' });
+  for (const [statusCode, expected, guidance] of [
+    [429, 429, /after 15 seconds/], [529, 503, /temporarily unavailable/], [403, 403, /workspace access/],
+  ]) {
+    claudeFailure = { status: statusCode, headers: statusCode === 429 ? { 'Retry-After': '15' } : {} };
+    const failed = await app('/api/chat', claudePrompt);
+    assert.equal(failed.status, expected);
+    assert.match((await failed.json()).error, guidance);
+    assert.equal((await status()).claude.state, 'connected');
+  }
+  claudeFailure = undefined;
+  assert.deepEqual(await (await app('/api/chat', claudePrompt)).json(), { answer: 'Claude reply' });
+  claudeFailure = { status: 401 };
+  assert.equal((await app('/api/chat', claudePrompt)).status, 409);
+  assert.deepEqual(await (await status()).claude, { state: 'disconnected' });
+  assert.equal((await status()).chatgpt.state, 'connected');
+  claudeFailure = undefined;
+  await app('/api/connect/claude', { key: mockKey });
   assert.equal((await app('/api/disconnect/chatgpt', {})).status, 200);
   assert.equal((await status()).claude.state, 'connected');
   assert.equal((await app('/api/disconnect/claude', {})).status, 200);
@@ -324,16 +346,24 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
     await call('/api/profiles/' + profile.id + '/connect', data);
     return profile.id;
   };
+  const dotSettings = '/board/api/dots/team-test/primary/settings';
+  await call(dotSettings);
   const root = await add('chatgpt', 'Team ChatGPT');
   const claudeA = await add('claude', 'First Claude', { key: 'fixture-a' });
   const claudeB = await add('claude', 'Second Claude', { key: 'fixture-b' });
   const profiles = (await call('/api/profiles')).profiles;
   assert.equal(profiles.filter(profile => profile.state === 'connected').length, 4);
   assert(!JSON.stringify(profiles).includes('fixture-'));
+  await call(dotSettings, { model: 'account:' + claudeA, effort: 'default' });
+  await call('/api/profiles/' + claudeA + '/rename', { name: 'Renamed Claude' });
+  const renamed = (await call(dotSettings)).models.find(model => model.account === claudeA);
+  assert.match(renamed.label, /Renamed Claude/);
   const message = { role: 'user', content: 'Check account routing.' };
   assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeA, messages: [message] })).answer, 'Mock account reply fixture-a');
   assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeB, messages: [message] })).answer, 'Mock account reply fixture-b');
   await call('/api/profiles/' + claudeA + '/disconnect', {});
+  const signedOut = (await call(dotSettings)).models.find(model => model.account === claudeA);
+  assert.match(signedOut.label, /signed out/);
   await call('/api/chat', { provider: 'claude', accountId: claudeA, messages: [message] }, 409);
   assert.equal((await call('/api/chat', { provider: 'claude', accountId: claudeB, messages: [message] })).answer, 'Mock account reply fixture-b');
   await writeFile(join(state, 'endpoint.json'), JSON.stringify({ origin, sessionToken }));
@@ -344,7 +374,7 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
 
   const board = '/superintellegence/api/board-workers/boards/team-test';
   const talk = board + '/talk';
-  await call('/board/api/dots/team-test/primary/settings', { model: 'account:' + root, effort: 'medium' });
+  await call(dotSettings, { model: 'account:' + root, effort: 'medium' });
   const body = { client_id: randomUUID(), text: '/team Review the dataset', team: [
     { title: 'Data pipeline', task: 'Review how the dataset is ingested.' },
     { title: 'Physics', task: 'Review physical units.', accountId: claudeB },
@@ -356,6 +386,7 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   const [run] = running.runs;
   assert.equal(run.parentAgent, 'root-agent');
   assert.deepEqual(run.workers.map(worker => worker.account), ['Team ChatGPT', 'Second Claude']);
+  await call('/api/profiles/' + claudeB + '/disconnect', {}, 409);
   assert.equal((await call(board.replace('team-test', 'other-board'))).runs.length, 0);
   const report = board + '/runs/' + run.id + '/workers/w2';
   await call(report.replace('team-test', 'other-board'), undefined, 404);
@@ -449,6 +480,32 @@ test('queued Talk follow-ups and forks receive replies in turn order', { timeout
   const fork = await post(dots + '/primary/fork', { client_id: randomUUID(), name: 'Queued fork' });
   await post(dots + '/' + fork.id + '/messages', { client_id: randomUUID(), text: 'Check the forked context' });
   assert.deepEqual(await forkContext.promise, [...expected, 'Follow-up answer', 'Check the forked context']);
+});
+
+test('a team awaiting validation uses the Dot account saved before it starts', { timeout: 10000 }, async t => {
+  const db = new DatabaseSync(':memory:');
+  const validating = Promise.withResolvers();
+  const validated = Promise.withResolvers();
+  const running = Promise.withResolvers();
+  const profile = { id: 'new-account', name: 'New ChatGPT', provider: 'chatgpt', state: 'connected' };
+  const talk = createTalk({
+    db, settings: () => ({ prefer: 'codex' }), profiles: async () => [profile],
+    files: { manifest: () => [], prompt: (_board, text) => text, images: () => [] },
+    teams: {
+      prepare: tasks => tasks,
+      async checkAccounts() { validating.resolve(); await validated.promise; },
+      async run({ rootAccount }) { running.resolve(rootAccount); return 'Finished'; },
+    },
+  });
+  t.after(() => { validated.resolve(); talk.close(); db.close(); });
+  const queued = talk.conversation('board', 'primary', 'messages', {
+    client_id: randomUUID(), text: '/team Check the account', team: [{ title: 'Check', task: 'Review the fixture.' }],
+  });
+  await validating.promise;
+  await talk.dots('board', 'primary', 'settings', { model: 'account:' + profile.id, effort: 'default' });
+  validated.resolve();
+  await queued;
+  assert.equal(await running.promise, profile.id);
 });
 
 test('simultaneous browser panes opening the same shell share one session', async t => {

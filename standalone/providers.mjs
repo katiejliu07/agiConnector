@@ -169,14 +169,23 @@ export function createProviders({
   }
 
   async function claudeRequest(path, key, options = {}) {
+    let response;
     try {
-      return await request(new URL(path, claudeOrigin), {
+      response = await request(new URL(path, claudeOrigin), {
         ...options, redirect: 'error',
         headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       });
     } catch {
       throw requestError(502, 'Could not reach the Claude API. Try again.');
     }
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('retry-after');
+      const guidance = /^\d{1,6}$/.test(retryAfter || '')
+        ? 'Try again after ' + Number(retryAfter) + ' seconds.' : 'Check the usage limits in Claude Console.';
+      throw requestError(429, 'Claude reached a usage or rate limit. ' + guidance);
+    }
+    if (response.status >= 500) throw requestError(503, 'Claude is temporarily unavailable. Try again shortly.');
+    return response;
   }
 
   const claudeStatus = () => claude
@@ -297,10 +306,11 @@ export function createProviders({
         body: JSON.stringify({ model, max_tokens: 2048, messages: input,
           ...(options.instructions && { system: options.instructions }) }),
       });
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
         if (claude?.key === key) claude = undefined;
         throw requestError(409, 'Claude rejected the connection. Connect a valid API key to continue.');
       }
+      if (response.status === 403) throw requestError(403, 'This Claude key does not have permission for that request. Check its workspace access.');
       if (!response.ok) throw requestError(502, 'Claude could not reply. Check your Console usage and billing.');
       const { content } = await response.json();
       const answer = Array.isArray(content) ? content

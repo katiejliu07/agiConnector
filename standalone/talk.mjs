@@ -140,6 +140,8 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       if (dot.closed) throw requestError(410, 'This Dot is closed.');
       if (!action) {
         const available = await profiles();
+        dot = dotFor(board, id);
+        if (dot.closed) throw requestError(410, 'This Dot is closed.');
         let ready = connected(dot, available);
         const messages = history(dot).map(transcript);
         const other = dot.provider === 'codex' ? 'claude' : 'codex';
@@ -182,7 +184,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         return { message: transcript(previous) };
       }
       if (plan) await teams.checkAccounts(plan);
-      if (!connected(dot, await profiles())) throw requestError(409, 'Connect this Dot’s account in Board Accounts.');
+      const available = await profiles();
       // Recheck after account status, since another tab can retry an operation while the CLI is checked.
       const current = lookup.get(board, id, client);
       if (current) {
@@ -191,7 +193,9 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         }
         return { message: transcript(current) };
       }
-      if (dotFor(board, id).closed) throw requestError(410, 'This Dot is closed.');
+      dot = dotFor(board, id);
+      if (dot.closed) throw requestError(410, 'This Dot is closed.');
+      if (!connected(dot, available)) throw requestError(409, 'Connect this Dot’s account in Board Accounts.');
       add.run(board, id, randomUUID(), client, 'user', text, Date.now(), 'delivered', JSON.stringify(attachmentsInfo), 'queued', team, null);
       const receipt = transcript(lookup.get(board, id, client));
       void advance(dot);

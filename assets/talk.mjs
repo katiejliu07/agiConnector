@@ -901,8 +901,10 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     row.controller = new AbortController();
     if (owner === state) renderTray();
     try {
+      if (!sharedFiles) row.clientId ??= crypto.randomUUID().replaceAll('-', '');
       const [file] = await uploadFiles({
         boardId: owner.id, files: [row.source], target: 'talk', signal: row.controller.signal, shared: sharedFiles,
+        clientIds: [row.clientId],
         onProgress: ({ loaded, total }) => {
           if (total > 0) row.percent = Math.round(loaded / total * 100);
           if (row.progress) row.progress.value = row.percent;

@@ -77,7 +77,7 @@ async function post(request, path, data, signal) {
  * manifests. onProgress({file,index,loaded,total,fileLoaded,fileTotal}) reports
  * durable acknowledged bytes. The optional AbortSignal cancels the batch.
  */
-export async function uploadFiles({ boardId, files, target = 'talk', onProgress, signal, shared = false }) {
+export async function uploadFiles({ boardId, files, target = 'talk', onProgress, signal, shared = false, clientIds }) {
   const path = filesPath(boardId) + '/uploads';
   const request = shared
     ? (url, data, abort) => sharedRequest(url.slice('/boards/'.length), data, abort)
@@ -93,7 +93,7 @@ export async function uploadFiles({ boardId, files, target = 'talk', onProgress,
       size: file.size,
       mime: file.type,
       target,
-      client_id: crypto.randomUUID().replaceAll('-', '')
+      client_id: clientIds?.[index] ?? crypto.randomUUID().replaceAll('-', '')
     }, signal);
     if (typeof upload?.id !== 'string' || !fileIdPattern.test(upload.id)) {
       throw new Error('The board returned an invalid upload ID.');
@@ -102,8 +102,12 @@ export async function uploadFiles({ boardId, files, target = 'talk', onProgress,
     const report = fileLoaded => onProgress?.({
       file, index, loaded: uploaded + fileLoaded, total, fileLoaded, fileTotal: file.size
     });
-    report(0);
-    for (let offset = 0; offset < file.size; offset += chunkBytes) {
+    const received = upload.received ?? 0;
+    if (!Number.isInteger(received) || received < 0 || received > file.size) {
+      throw new Error('The board returned an invalid upload offset.');
+    }
+    report(received);
+    for (let offset = received; offset < file.size; offset += chunkBytes) {
       signal?.throwIfAborted();
       const end = Math.min(file.size, offset + chunkBytes);
       const data = encodeBase64(await file.slice(offset, end).arrayBuffer());

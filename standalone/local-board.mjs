@@ -26,15 +26,7 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
   const save = (name, value) => db.prepare('INSERT OR REPLACE INTO local_settings VALUES(?,?)').run(name, JSON.stringify(value));
   const settings = () => setting('routing') || defaults;
   const practices = () => setting('practices') || practiceDefaults;
-  let accountRequest;
-  let lastAccountCheck = 0;
-  function profiles() {
-    if (!accountRequest || Date.now() - lastAccountCheck > 1000) {
-      lastAccountCheck = Date.now();
-      accountRequest = accountStore.list();
-    }
-    return accountRequest;
-  }
+  const profiles = () => accountStore.list({ maxAge: 1000 });
   const resolveAccount = (provider, id) => accountStore.select(provider, id);
   const files = createFiles(db, state);
   const teams = createTeams({ db, ask, profileList: profiles, resolveAccount });

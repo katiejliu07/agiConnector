@@ -21,6 +21,7 @@ export function createAccounts({ state, base, factory = createProviders }) {
   let signingIn;
   let startingSignIn = false;
   let closed = false;
+  let snapshot;
 
   function profile(id) {
     const row = typeof id === 'string' && db.prepare('SELECT * FROM profiles WHERE id=?').get(id);
@@ -45,21 +46,35 @@ export function createAccounts({ state, base, factory = createProviders }) {
   }
 
   return {
-    async list() {
+    async list({ maxAge = 0 } = {}) {
+      if (snapshot && (snapshot.checkedAt === undefined || Date.now() - snapshot.checkedAt < maxAge)) {
+        return snapshot.result;
+      }
       const rows = db.prepare('SELECT * FROM profiles ORDER BY pinned DESC, rowid').all();
-      return Promise.all(rows.map(async row => entry(row, await status(profile(row.id)))));
+      const check = {};
+      snapshot = check;
+      check.result = Promise.all(rows.map(async row => entry(row, await status(profile(row.id))))).then(result => {
+        check.checkedAt = Date.now();
+        return result;
+      }, error => {
+        if (snapshot === check) snapshot = undefined;
+        throw error;
+      });
+      return check.result;
     },
 
     add(provider, name) {
       const label = nameFor(provider, name);
       const id = randomUUID();
       db.prepare('INSERT INTO profiles(id,provider,name) VALUES(?,?,?)').run(id, provider, label);
+      snapshot = undefined;
       return entry(profile(id), { state: 'disconnected' });
     },
 
     rename(id, name) {
       const row = profile(id);
       db.prepare('UPDATE profiles SET name=? WHERE id=?').run(nameFor(row.provider, name), id);
+      snapshot = undefined;
     },
 
     async select(provider, id) {
@@ -87,11 +102,13 @@ export function createAccounts({ state, base, factory = createProviders }) {
       if (row.provider === 'claude') {
         if (connect) await row.client.connectClaude(data?.key);
         else row.client.disconnectClaude();
+        snapshot = undefined;
         return;
       }
       if (!connect) {
         await row.client.disconnectChatgpt();
         if (signingIn === id) signingIn = undefined;
+        snapshot = undefined;
         return;
       }
       if (startingSignIn) throw requestError(409, 'A ChatGPT sign-in is starting.');
@@ -106,6 +123,7 @@ export function createAccounts({ state, base, factory = createProviders }) {
         row.client.connectChatgpt();
       } finally {
         startingSignIn = false;
+        snapshot = undefined;
       }
     },
 
