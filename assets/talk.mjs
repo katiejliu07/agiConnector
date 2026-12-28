@@ -6,7 +6,6 @@ import { withTaskAcknowledgment, withoutTaskAcknowledgment } from './task-acknow
 import { talkAccountUsage } from './talk-account-usage.mjs';
 import { workerRequest } from './worker-api.mjs';
 import { fileDownloadUrl, filePreviewUrl, uploadFiles } from './board-files.mjs';
-import { createLocalTeam } from './local-team.mjs';
 
 const storagePrefix = 'lambda-board:talk:v1:';
 const maxAttachments = 20;
@@ -220,13 +219,9 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   voiceButton?.setAttribute('aria-label', 'Voice');
   voiceButton?.setAttribute('aria-pressed', 'false');
   const accountUsage = talkAccountUsage(accountUsageTransport);
-  const teamButton = button('Run team', null, 'talk-text-button');
-  const teamDialog = createLocalTeam();
-  teamButton.hidden = true;
-  teamButton.setAttribute('aria-haspopup', 'dialog');
   const composeActions = element('div', 'talk-compose-actions');
   if (voiceButton) composeActions.append(voiceButton);
-  composeActions.append(teamButton, workToggle, accountUsage.strip, stop, send);
+  composeActions.append(workToggle, accountUsage.strip, stop, send);
   controls.append(attach, picker, help, composeActions, accountUsage.details);
   const dropTarget = element('div', 'talk-drop-target', 'Drop files to attach');
   dropTarget.hidden = true;
@@ -247,7 +242,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   const announcements = element('div', 'sr-only');
   announcements.setAttribute('role', 'status');
   announcements.setAttribute('aria-atomic', 'true');
-  shell.append(viewportFrame, footer, gallery, teamDialog.element, announcements);
+  shell.append(viewportFrame, footer, gallery, announcements);
   root.replaceChildren(shell);
   const dots = createDotManager(root, setConversation, report, { singleDot, transport:dotTransport });
   const people = createPeopleChat(root, peopleTransport, prepareBoard);
@@ -822,8 +817,6 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   function renderComposer() {
     const pinned = isActive() && nearBottom() && !selectedInside(timeline);
     textarea.disabled = !state;
-    teamButton.hidden = state?.capabilities.local_team !== true;
-    teamButton.disabled = state?.capabilities.send === false || state?.tray.some(row => row.status !== 'ready');
     if (voiceButton) voiceButton.disabled = !state || state.capabilities.send === false;
     send.disabled = !state || (!isPreviewDeployment(state) && (state.capabilities.send === false ||
       !state.draft.trim() && !state.tray.length || state.tray.some(row => row.status !== 'ready')));
@@ -1011,7 +1004,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     }
   }
 
-  function queueMessage(owner, text, attachments, clearDraft, designClientId, siteAnnotation = false, team) {
+  function queueMessage(owner, text, attachments, clearDraft, designClientId, siteAnnotation = false) {
     text = workflow(owner.id) + text;
     if (!transport && owner.dotId !== primaryDot) text = withTaskAcknowledgment(text);
     if ([...text].length > maxMessageCharacters) {
@@ -1039,7 +1032,6 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     const item = {
       client_id: clientId, text, attachments,
       created: Date.now(), status: 'queued', retryAt: 0, attempts: 0,
-      ...(team && { team }),
       ...(siteAnnotation && { siteAnnotation })
     };
     if (!writePending(owner, item)) {
@@ -1284,14 +1276,6 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     rememberScroll();
   });
   listen(stop, 'click', () => { void stopDot(); });
-  listen(teamButton, 'click', () => {
-    const owner = state;
-    if (!owner || teamButton.disabled || teamButton.hidden) return;
-    void teamDialog.open(owner.draft, (goal, team) => {
-      if (state !== owner || !isActive() || teamButton.disabled) return false;
-      return queueMessage(owner, '/team ' + goal, owner.tray.map(row => row.file), true, undefined, false, team);
-    });
-  });
   listen(workToggle, 'click', () => { void toggleWork(); });
   listen(files, 'click', () => {
     gallery.showModal();

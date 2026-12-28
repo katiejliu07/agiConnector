@@ -289,6 +289,7 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   const calls = [];
   const barrier = Promise.withResolvers();
   const activeWorkers = new Set();
+  const mixedRequest = 'Start two workers. Use Second Claude for physics and Root’s account for ingestion.';
   const providerClient = ({ state: directory }, defaults = false) => {
     let signedIn = defaults;
     let claudeKey;
@@ -308,6 +309,15 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
           if (prompt === 'Show an example team request without running it') {
             return JSON.stringify({ ticket: 'example', action: 'run_team', objective: 'Example',
               workers: [{ title: 'Example worker', task: 'Write an example.' }] });
+          }
+          if (prompt === mixedRequest) {
+            assert(instructions.includes(claudeB));
+            assert(!instructions.includes(claudeA));
+            const ticket = /"ticket":"([a-f0-9]{32})"/.exec(instructions)[1];
+            return JSON.stringify({ ticket, action: 'run_team', objective: 'Review with both providers', workers: [
+              { title: 'Physics', task: 'Check the physical units.', accountId: claudeB },
+              { title: 'Ingestion', task: 'Review the ingestion plan.' },
+            ] });
           }
           if (prompt === 'It should be for a project that analyzes large fusion datasets') {
             assert(messages.some(message => message.content === 'Set up workers under Root\n\n[Files attached]'));
@@ -449,13 +459,20 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   await until(() => call(talk), value => value.messages.length === messageCount + 6);
   assert.equal((await call(board)).runs.length, 2);
 
+  await call(talk + '/messages', { client_id: randomUUID(), text: mixedRequest });
+  const mixed = await until(() => call(board), value => value.runs.length === 3 && value.runs[0].workers.every(worker => worker.status === 'done'));
+  assert.deepEqual(mixed.runs[0].workers.map(({ provider, account }) => [provider, account]), [
+    ['claude', 'Second Claude'], ['codex', 'Team ChatGPT'],
+  ]);
+  await until(() => call(talk), value => value.messages.length === messageCount + 8);
+
   const plan = { client_id: randomUUID(), text: '/team Explore the plan' };
   await call(talk + '/messages', plan);
-  await until(() => call(board), value => value.runs.length === 3 && value.runs[0].workers.every(worker => worker.status === 'done'));
+  await until(() => call(board), value => value.runs.length === 4 && value.runs[0].workers.every(worker => worker.status === 'done'));
   assert(calls.some(call => call.prompt.startsWith('Act as Root, planning')));
   await call(talk + '/messages', { client_id: randomUUID(), text: '/team Stop test',
     team: [{ title: 'Cancelled assignment', task: 'Wait for the stop signal.' }] });
-  await until(() => call(board), value => value.runs.length === 4 && value.runs[0].workers[0].status === 'running');
+  await until(() => call(board), value => value.runs.length === 5 && value.runs[0].workers[0].status === 'running');
   await call(talk + '/stop', {});
   await until(() => call(board), value => value.runs[0].workers[0].status === 'stopped');
 });

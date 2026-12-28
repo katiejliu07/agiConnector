@@ -70,11 +70,6 @@
 .talk-dot-model-fields { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0 0 10px; border: 0; }
 .talk-dot-field { display: grid; gap: 5px; }
 .talk-dot-dialog .talk-dot-actions { justify-content: flex-end; margin-top: 14px; }
-.talk-team-dialog { width: min(480px, 90vw); max-height: 85dvh; overflow: auto; }
-.talk-team-roles fieldset { padding: 12px; margin: 12px 0; border: 1px solid var(--control-line); border-radius: var(--radius-control); }
-.talk-team-dialog textarea { min-width: 0; padding: 7px; color: var(--ink); background: var(--field); border: 1px solid var(--control-line); border-radius: var(--radius-control); font: inherit; resize: vertical; }
-.talk-team-dialog [data-add] { margin-top: 12px; }
-
 .web-dev-active #talk-view { --dot-manager-width: 0px; }
 .web-dev-active .talk-dot-manager {
   position: absolute; display: flex; flex-flow: row wrap; align-items: center; gap: 5px;
