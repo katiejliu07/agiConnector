@@ -257,13 +257,14 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
         calls.push({ provider, accountId, directory, prompt });
         if (instructions) {
           assert.equal(accountId, root);
-          if (prompt === 'Set up workers under Root') return 'What project should the team work on?';
+          if (prompt === 'Set up workers under Root\n\n[Files attached]') return 'null';
           if (prompt === 'Show an example team request without running it') {
             return JSON.stringify({ ticket: 'example', action: 'run_team', objective: 'Example',
               workers: [{ title: 'Example worker', task: 'Write an example.' }] });
           }
           if (prompt === 'It should be for a project that analyzes large fusion datasets') {
-            assert(messages.some(message => message.content === 'Set up workers under Root'));
+            assert(messages.some(message => message.content === 'Set up workers under Root\n\n[Files attached]'));
+            assert(!JSON.stringify(messages).includes('temperature_kelvin'));
             const ticket = /"ticket":"([a-f0-9]{32})"/.exec(instructions)[1];
             return '```json\n' + JSON.stringify({ ticket, action: 'run_team', objective: 'Plan analysis of large fusion datasets', workers: [
               { title: 'Pipeline planning', task: 'Outline the ingestion plan.', accountId: claudeB },
@@ -275,6 +276,9 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
           return JSON.stringify({ workers: [{ title: 'Planning check', task: 'Check the proposed plan.' }] });
         }
         if (prompt.startsWith('Root assigned')) {
+          if (prompt.includes('Role: Pipeline planning') || prompt.includes('Role: Physics planning')) {
+            assert(messages.some(message => message.content.includes('temperature_kelvin')));
+          }
           if (!prompt.includes('Planning check')) {
             activeWorkers.add(accountId);
             if (prompt.includes('Cancelled assignment')) {
@@ -284,6 +288,7 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
           return provider === 'claude' ? 'Claude worker report using ' + claudeKey : 'Codex worker report';
         }
         if (prompt.startsWith('Act as Root. Integrate')) return 'Root combined the worker reports.';
+        if (prompt.startsWith('Set up workers under Root')) return 'What project should the team work on?';
         return provider === 'claude' ? 'Mock account reply ' + claudeKey : 'Codex reply';
       },
     };
@@ -367,8 +372,14 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   assert.match(await output.text(), /Claude worker report/);
   assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
 
+  const source = Buffer.from('shot,temperature_kelvin\n15,7450\n');
+  const uploadPath = board + '/files/uploads';
+  const { upload } = await call(uploadPath, { client_id: randomUUID().replaceAll('-', ''),
+    name: 'observations.csv', size: source.length, mime: 'text/csv' });
+  await call(uploadPath + '/' + upload.id + '/chunks', { offset: 0, data: source.toString('base64') });
+  const { file } = await call(uploadPath + '/' + upload.id + '/complete', {});
   const messageCount = (await call(talk)).messages.length;
-  await call(talk + '/messages', { client_id: randomUUID(), text: 'Set up workers under Root' });
+  await call(talk + '/messages', { client_id: randomUUID(), text: 'Set up workers under Root', attachments: [file.id] });
   await until(() => call(talk), value => value.messages.length === messageCount + 2);
   assert.equal((await call(board)).runs.length, 1);
   const followUp = { client_id: randomUUID(), text: 'It should be for a project that analyzes large fusion datasets' };

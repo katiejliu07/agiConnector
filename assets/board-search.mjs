@@ -72,7 +72,16 @@ async function loadModel() {
   if (!window.tf?.ready) await addScript('tf.es2017.min.js');
   if (!window.use) await addScript('encoder.min.js');
   await window.tf.ready();
-  return window.use.load({ modelUrl: assets('model.json'), vocabUrl: assets('vocab.json') });
+  const modelUrl = window.tf.io.browserHTTPRequest(assets('model.json'), {
+    requestInit: { signal: AbortSignal.timeout(12000) },
+    async fetchFunc(url, init, { isBinary } = {}) {
+      const response = await fetch(url, init);
+      if (!isBinary || !response.ok) return response;
+      // Drain each shard before the loader waits for the remaining response headers.
+      return new Response(await response.arrayBuffer(), { headers: response.headers });
+    },
+  });
+  return window.use.load({ modelUrl, vocabUrl: assets('vocab.json') });
 }
 
 export function prepareContextSearch() {

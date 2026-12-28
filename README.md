@@ -43,7 +43,7 @@ Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disco
 2. Attach files to your message to include them in the run. When Dot launches a team from the conversation, the workers use Root’s account. Use **Run team** to assign roles or choose a different account for a worker.
 3. Open **Dashboard** to see workers linked to Root. Open a worker’s report to see its assignment and findings. Root posts the combined result in Talk. **Stop** in Talk cancels the run.
 
-The same `npm start` process runs these teams. Workers analyze the goal and the attached content through the selected AI provider. The workers’ reports and run history are stored locally.
+The same `npm start` process runs these teams. Workers analyze the goal and attachment excerpts through the selected AI provider. A Talk message can supply up to 6,000 bytes of text excerpts and up to four supported images of 5 MiB each. The full uploads are available to download. Workers on Root’s account can also use earlier messages and attachments from the conversation. The workers’ reports and run history are stored locally.
 
 ## Use Board
 

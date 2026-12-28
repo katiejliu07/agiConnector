@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { chmod, mkdir, realpath } from 'node:fs/promises';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node-pty';
 import { requestError } from './providers.mjs';
@@ -11,6 +11,17 @@ const baseEnvironment = new Set([
   'path', 'home', 'userprofile', 'appdata', 'localappdata', 'programdata', 'systemroot', 'windir',
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
 ]);
+
+async function windowsCodex(executable) {
+  const candidates = isAbsolute(executable) ? [executable] : (process.env.PATH || '').split(delimiter)
+    .filter(Boolean).map(folder => join(folder.replace(/^"|"$/g, ''), executable));
+  // ConPTY must receive the target of the official installer's Windows symlink.
+  for (const candidate of candidates) {
+    try { return await realpath(candidate); }
+    catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; }
+  }
+  return executable;
+}
 
 export function createTerminals({ state, resolveAccount, ask }) {
   const sessions = new Map();
@@ -34,6 +45,12 @@ export function createTerminals({ state, resolveAccount, ask }) {
       sessions.delete(session.id);
       if (known.get(session.key) === session.id) known.delete(session.key);
     }, 30000).unref();
+  }
+
+  function stop(session) {
+    if (!session || session.ended) return;
+    try { session.process.kill(); }
+    finally { end(session, 0); }
   }
 
   function claudeTerminal(session, accountId) {
@@ -107,7 +124,7 @@ export function createTerminals({ state, resolveAccount, ask }) {
     const profile = mode !== 'shell' && await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
     const current = sessions.get(known.get(key));
     if (current && !current.ended && !data?.launchWithSettings) return { session: current.id };
-    current?.process.kill();
+    stop(current);
     const session = { id: randomUUID(), key, streams: new Set(), buffer: '' };
     if (mode === 'claude') {
       session.process = claudeTerminal(session, profile.id);
@@ -123,7 +140,7 @@ export function createTerminals({ state, resolveAccount, ask }) {
       if (mode === 'codex' && settings) {
         if (settings.model !== 'default') args.push('--model', settings.model);
         args.push('-c', 'model_reasoning_effort="' + settings.reasoning_effort + '"');
-        if (settings.speed !== 'normal') args.push('--service-tier', 'fast');
+        if (['fast', 'ultrafast'].includes(settings.speed)) args.push('-c', 'service_tier="' + settings.speed + '"');
       }
       const env = {
         ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
@@ -134,7 +151,10 @@ export function createTerminals({ state, resolveAccount, ask }) {
           const helper = fileURLToPath(new URL('../node_modules/node-pty/prebuilds/darwin-' + process.arch + '/spawn-helper', import.meta.url));
           await chmod(helper, 0o755).catch(error => { if (error.code !== 'ENOENT') throw error; });
         }
-        session.process = spawn(executable, args, { name: 'xterm-256color', cols: 80, rows: 24, cwd, env });
+        const command = mode === 'codex' && process.platform === 'win32' ? await windowsCodex(executable) : executable;
+        session.process = spawn(command, args, { name: 'xterm-256color', cols: 80, rows: 24, cwd, env,
+          ...(process.platform === 'win32' && { useConptyDll: true }),
+        });
       } catch {
         throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.');
       }
@@ -187,7 +207,7 @@ export function createTerminals({ state, resolveAccount, ask }) {
         return;
       }
       if (action === 'close') {
-        if (!session.ended) session.process.kill();
+        stop(session);
         return { ok: true };
       }
       if (session.readOnly) throw requestError(409, 'This worker report is read-only.');
@@ -200,7 +220,7 @@ export function createTerminals({ state, resolveAccount, ask }) {
       return { ok: true };
     },
     close() {
-      for (const session of sessions.values()) if (!session.ended) session.process.kill();
+      for (const session of sessions.values()) stop(session);
     },
   };
 }

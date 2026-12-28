@@ -37,13 +37,15 @@ export function createFiles(db, state) {
       const notes = attachments.map(file => {
         const row = get(board, file.id, true);
         const plain = row.mime.startsWith('text/') || row.mime === 'application/json' || /\.(?:md|txt|csv|json)$/i.test(row.name);
-        if (!plain || remaining < 1) return '[Attachment: ' + row.name + ']';
+        if (!plain) return '[Attachment: ' + row.name + ']';
+        if (remaining < 1) return '[Attachment: ' + row.name + ' | text omitted due to the excerpt limit]';
         const data = Buffer.alloc(Math.min(remaining, row.size));
         const fd = openSync(bodyPath(row.id), 'r');
         try {
           const bytes = readSync(fd, data);
           remaining -= bytes;
-          return '[Attachment: ' + row.name + ']\n' + data.subarray(0, bytes).toString('utf8');
+          const label = bytes < row.size ? ' | excerpt: ' + bytes + ' of ' + row.size + ' bytes' : '';
+          return '[Attachment: ' + row.name + label + ']\n' + data.subarray(0, bytes).toString('utf8');
         } finally { closeSync(fd); }
       });
       return [text, ...notes].filter(Boolean).join('\n\n');

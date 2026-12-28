@@ -28,7 +28,7 @@ async function request(board, query = '', data, signal) {
   return value;
 }
 
-export function createPeopleChat(root, transport = request) {
+export function createPeopleChat(root, transport = request, prepareBoard) {
   const listener = new AbortController();
   const watch = (target, name, action) => target.addEventListener(name, action, { signal: listener.signal });
   const media = matchMedia(narrow);
@@ -242,6 +242,7 @@ export function createPeopleChat(root, transport = request) {
     sent = true;
     controlsState();
     try {
+      await prepareBoard?.(target);
       await transport(target,'',{ as:id, client, text },AbortSignal.timeout(14000));
       if (board !== target || session?.id !== id) return;
       // A concurrent sender can have inserted lower IDs first. Pull the ordered range before advancing the cursor.

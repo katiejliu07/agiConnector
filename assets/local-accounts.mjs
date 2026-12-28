@@ -43,6 +43,7 @@ function action(label, handler) {
 }
 
 function render(profiles) {
+  field('add-chatgpt-account').disabled = profiles.some(profile => profile.id === 'chatgpt' && profile.state === 'missing');
   const list = field('account-list');
   list.replaceChildren();
   for (const profile of profiles) {
@@ -101,6 +102,8 @@ async function change(operation) {
     if (checking) await checking;
     await refreshAccounts();
   } catch (error) {
+    if (checking) await checking;
+    await refreshAccounts();
     feedback.textContent = error.message;
   } finally {
     controls.disabled = working = submit.disabled = false;

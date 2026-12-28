@@ -1,5 +1,9 @@
 const html = document.documentElement;
-const token = /^#session=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
+const sessionLink = /^#session=([A-Za-z0-9_-]{43})$/;
+window.addEventListener('hashchange', () => {
+  if (sessionLink.test(location.hash)) location.reload();
+});
+const token = sessionLink.exec(location.hash)?.[1];
 if (token) history.replaceState(null, '', location.pathname + location.search);
 
 try {

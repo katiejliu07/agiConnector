@@ -121,7 +121,7 @@ function timeOf(created) {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function initTalk({ boardId, onError, workflow = () => '', publishPreview, webDevEnabled, transport, peopleTransport, accountUsageTransport, storageScope, dotTransport, singleDot = false, voiceEnabled = true }) {
+export function initTalk({ boardId, onError, workflow = () => '', publishPreview, webDevEnabled, transport, peopleTransport, accountUsageTransport, storageScope, dotTransport, singleDot = false, voiceEnabled = true, prepareBoard }) {
   const root = document.getElementById('talk-view');
   if (!root) return { setBoard() {}, refresh() {}, dispose() {} };
   const conversationRequest = transport || primaryConversationRequest;
@@ -250,7 +250,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   shell.append(viewportFrame, footer, gallery, teamDialog.element, announcements);
   root.replaceChildren(shell);
   const dots = createDotManager(root, setConversation, report, { singleDot, transport:dotTransport });
-  const people = createPeopleChat(root, peopleTransport);
+  const people = createPeopleChat(root, peopleTransport, prepareBoard);
 
   const voice = voiceButton && talkVoice({
     onState(active, status) {
@@ -495,6 +495,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
       if ([...text].length > maxMessageCharacters) {
         throw Object.assign(new Error('Shorten this message to fit the current Board workflow.'), { status: 413 });
       }
+      await prepareBoard?.(owner.id);
       const delivery = conversationRequest(owner, 'messages', {
         data: { client_id: item.client_id, text, attachments: item.attachments.map(file => file.id), ...(item.team && { team: item.team }) },
         signal: AbortSignal.timeout(18000)

@@ -180,6 +180,7 @@ if (webDev) window.addEventListener('board:web-dev-select', webDev.choose);
 const talk = route.catalogue ? null : initTalk({
   boardId: () => isolatedMode ? (sharedStatus ? route.workspace : null) : current().id,
   onError: toast, workflow: isolatedMode ? undefined : webDev.workflow, publishPreview: webDev.publishFromTalk, webDevEnabled: webDev.isEnabled,
+  prepareBoard: isolatedMode ? undefined : persistTalkBoard,
   ...(isolatedMode && {
     transport: (owner, action, options = {}) => {
       const conversation = owner.dotId === 'primary' ? '/talk' : '/dots/' + encodeURIComponent(owner.dotId);
@@ -263,9 +264,7 @@ const workers = isolatedMode ? null : createWorkerSync({
     closeable = next;
     render();
   },
-  onChanges: changes => {
-    if (!current().placeholder) apply(changes);
-  },
+  onChanges: apply,
   onError: message => toast(message)
 });
 
@@ -475,8 +474,12 @@ function refreshSearch() {
       const results = await contextSearch(documents, query, isCurrent, encoder);
       if (isCurrent()) renderWorkspaceList(results, results.length ? '' : 'No related boards found.');
     } catch (error) {
-      if (isCurrent()) renderWorkspaceList(literal, 'AI search unavailable. Showing keyword results.');
-      console.error('Board context search:', error);
+      if (isCurrent()) {
+        searchMode = 'keyword';
+        for (const button of searchModes) button.setAttribute('aria-pressed', String(button.dataset.search === searchMode));
+        renderWorkspaceList(literal, 'AI search unavailable. Showing keyword results.');
+      }
+      if (error.name !== 'TimeoutError') console.error('Board context search:', error);
     }
   }, 180);
 }
@@ -513,6 +516,14 @@ function connectWorkspace(record) {
   }).finally(() => registrations.delete(record.id));
   registrations.set(record.id, request);
   return request;
+}
+
+function persistTalkBoard(boardId) {
+  const record = state.workspaces.find(workspace => workspace.id === boardId);
+  if (!record || record.site) return;
+  delete record.placeholder;
+  save();
+  return connectWorkspace(record);
 }
 
 async function refreshWorkspaces() {
