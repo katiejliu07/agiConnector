@@ -16,6 +16,7 @@ const layouts = {
   three: [3, 1, 'Three columns'], four: [2, 2, 'Four panes'], six: [3, 2, 'Six panes']
 };
 const storageKey = 'lambda.board.terminal';
+const driverModes = new Set(['shell', 'codex', 'claude', 'claude-code']);
 let saved;
 try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch {}
 const splits = saved?.splits && typeof saved.splits === 'object' ? saved.splits : {};
@@ -101,18 +102,20 @@ function terminalPane(row, column, index) {
     if (agent) return connection.open(boardId, agent, remember, savedSettings);
     return driver ? connection.closeRemote() : connection.clear();
   }
+  function openDriver(mode, name, reference, paste) {
+    if (driverModes.has(mode) && !paste) {
+      map.selection(undefined);
+      rememberAssignment(index, { mode, name });
+    }
+    const target = mode === 'claude-code' ? { board: boardId } : reference;
+    return connection.openDriver(mode, name, target, paste);
+  }
   return {
-    pane, map, choose, place,
+    pane, map, choose, place, openDriver,
     restore() {
       const assigned = terminalAssignments()?.[index];
-      if (['shell','codex','claude'].includes(assigned?.mode)) {
-        map.selection(undefined);
-        connection.openDriver(assigned.mode, assigned.name);
-      } else choose(assigned?.id, false, assigned?.savedSettings);
-    },
-    openDriver(mode, name, reference, paste) {
-      if (['shell','codex','claude'].includes(mode) && !paste) rememberAssignment(index, { mode, name });
-      return connection.openDriver(mode, name, reference, paste);
+      if (driverModes.has(assigned?.mode)) openDriver(assigned.mode, assigned.name);
+      else choose(assigned?.id, false, assigned?.savedSettings);
     },
     dispose: () => driver ? connection.closeRemote() : connection.clear()
   };

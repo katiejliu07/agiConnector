@@ -1,3 +1,5 @@
+import { showDriverTerminal } from './terminal.mjs';
+
 const field = id => document.getElementById(id);
 const controls = field('account-controls');
 const dialog = field('multiagent-settings');
@@ -156,6 +158,11 @@ function open(provider, profile, rename = false) {
 for (const provider of Object.keys(labels)) {
   field('add-' + provider + '-account').addEventListener('click', () => open(provider));
 }
+field('open-claude-code').addEventListener('click', () => {
+  dialog.close();
+  field('boards-drawer').close();
+  showDriverTerminal('claude-code', 'Claude Code');
+});
 form.addEventListener('submit', event => {
   event.preventDefault();
   if (!selected) return;

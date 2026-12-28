@@ -313,7 +313,8 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
   }
 
   async function openDriver(mode, name, reference, paste) {
-    const key = reference ? 'driver:' + mode + ':' + reference.run + ':' + reference.worker : 'driver:' + mode;
+    const key = reference?.run ? 'driver:' + mode + ':' + reference.run + ':' + reference.worker
+      : reference?.board ? 'driver:' + mode + ':' + reference.board : 'driver:' + mode;
     if (active?.key === key && !active.ended) {
       if (active.connected) (composer?.element.hidden ? active.terminal : composer || active.terminal)?.focus();
       if (paste && active.connected) active.terminal?.paste(paste);

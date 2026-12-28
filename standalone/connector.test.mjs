@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -676,4 +676,45 @@ test('Claude Terminal keeps a multiline paste together until Enter', async t => 
   assert.deepEqual(sent, []);
   write('\r');
   assert.deepEqual(sent, [{ provider: 'claude', text: 'first line\nsecond line', account: 'claude-profile' }]);
+});
+
+test('Claude Code opens a native terminal without requiring a Board API profile', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-claude-code-'));
+  const saved = { AGICONNECTOR_CLAUDE_BIN: process.env.AGICONNECTOR_CLAUDE_BIN,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY };
+  const launches = [];
+  const terminal = createTerminals({
+    state,
+    resolveAccount() { assert.fail('Claude Code handles its own authentication'); },
+    ask() { assert.fail('Claude Code handles its own messages'); },
+    spawnTerminal(command, args, options) {
+      launches.push({ command, args, options });
+      return { onData() {}, onExit() {}, kill() {} };
+    },
+  });
+  t.after(async () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    terminal.close();
+    await rm(state, { recursive: true, force: true });
+  });
+
+  const spec = { board: 'my-board', mode: 'claude-code' };
+  process.env.ANTHROPIC_API_KEY = 'test-only';
+  process.env.AGICONNECTOR_CLAUDE_BIN = join(state, 'not-installed.exe');
+  await assert.rejects(terminal.start(spec), { status: 424, message: /Install the official Claude Code CLI/ });
+  assert.equal(launches.length, 0);
+
+  process.env.AGICONNECTOR_CLAUDE_BIN = process.execPath;
+  const { session } = await terminal.start(spec);
+  assert.equal((await terminal.start(spec)).session, session);
+  assert.equal(launches.length, 1);
+  const [{ command, args, options }] = launches;
+  assert.equal(command, await realpath(process.execPath));
+  assert.deepEqual(args, []);
+  assert.equal(options.cwd, join(state, 'workspaces', 'my-board'));
+  assert(!Object.hasOwn(options.env, 'ANTHROPIC_API_KEY'));
+  assert(!Object.hasOwn(options.env, 'CODEX_HOME'));
 });

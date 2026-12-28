@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, chmod, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node-pty';
@@ -12,15 +13,37 @@ const baseEnvironment = new Set([
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
 ]);
 
-async function windowsCodex(executable) {
-  const candidates = isAbsolute(executable) ? [executable] : (process.env.PATH || '').split(delimiter)
+function executablePaths(executable) {
+  return isAbsolute(executable) ? [executable] : (process.env.PATH || '').split(delimiter)
     .filter(Boolean).map(folder => join(folder.replace(/^"|"$/g, ''), executable));
+}
+
+async function windowsCodex(executable) {
   // ConPTY must receive the target of the official installer's Windows symlink.
-  for (const candidate of candidates) {
+  for (const candidate of executablePaths(executable)) {
     try { return await realpath(candidate); }
     catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error; }
   }
   return executable;
+}
+
+async function claudeCodeExecutable(windows) {
+  const configured = process.env.AGICONNECTOR_CLAUDE_BIN;
+  const candidates = configured ? [configured] : executablePaths(windows ? 'claude.exe' : 'claude');
+  if (!configured && windows) {
+    // The official npm installation puts a command shim on PATH and the binary beside it under node_modules.
+    candidates.push(...executablePaths(join('node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')));
+  }
+  for (const candidate of candidates) {
+    if (!isAbsolute(candidate) || (windows && !/\.exe$/i.test(candidate))) continue;
+    try {
+      await access(candidate, constants.X_OK);
+      return await realpath(candidate);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
+  throw requestError(424, 'Install the official Claude Code CLI and restart the Board, or set AGICONNECTOR_CLAUDE_BIN to its full executable path.');
 }
 
 export function createTerminals({ state, resolveAccount, ask, spawnTerminal = spawn }) {
@@ -128,27 +151,36 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
   async function nativeLaunch(mode, board, profile, settings) {
     const windows = process.platform === 'win32';
     const cwd = join(state, 'workspaces', board);
-    const codexHome = join(profile?.directory || state, 'codex');
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    await mkdir(codexHome, { recursive: true, mode: 0o700 });
-    const nativeShell = windows ? 'powershell.exe' : (isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh');
-    const executable = mode === 'shell' ? nativeShell : process.env.AGICONNECTOR_CODEX_BIN || (windows ? 'codex.exe' : 'codex');
-    const args = mode === 'shell' ? (windows ? ['-NoLogo', '-NoProfile'] : [])
-      : ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '-c', 'cli_auth_credentials_store="file"'];
-    if (mode === 'codex' && settings) {
-      if (settings.model !== 'default') args.push('--model', settings.model);
-      args.push('-c', 'model_reasoning_effort="' + settings.reasoning_effort + '"');
-      if (['fast', 'ultrafast'].includes(settings.speed)) args.push('-c', 'service_tier="' + settings.speed + '"');
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
+      TERM: 'xterm-256color',
+    };
+    let command;
+    let args = [];
+    if (mode === 'claude-code') {
+      command = await claudeCodeExecutable(windows);
+    } else {
+      env.CODEX_HOME = join(profile?.directory || state, 'codex');
+      await mkdir(env.CODEX_HOME, { recursive: true, mode: 0o700 });
+      if (mode === 'shell') {
+        command = windows ? 'powershell.exe' : (isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh');
+        if (windows) args = ['-NoLogo', '-NoProfile'];
+      } else {
+        const executable = process.env.AGICONNECTOR_CODEX_BIN || (windows ? 'codex.exe' : 'codex');
+        command = windows ? await windowsCodex(executable) : executable;
+        args = ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '-c', 'cli_auth_credentials_store="file"'];
+        if (settings) {
+          if (settings.model !== 'default') args.push('--model', settings.model);
+          args.push('-c', 'model_reasoning_effort="' + settings.reasoning_effort + '"');
+          if (['fast', 'ultrafast'].includes(settings.speed)) args.push('-c', 'service_tier="' + settings.speed + '"');
+        }
+      }
     }
     if (process.platform === 'darwin') {
       const helper = fileURLToPath(new URL('../node_modules/node-pty/prebuilds/darwin-' + process.arch + '/spawn-helper', import.meta.url));
       await chmod(helper, 0o755).catch(error => { if (error.code !== 'ENOENT') throw error; });
     }
-    const command = mode === 'codex' && windows ? await windowsCodex(executable) : executable;
-    const env = {
-      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
-      TERM: 'xterm-256color', CODEX_HOME: codexHome,
-    };
     return { command, args, options: { name: 'xterm-256color', cols: 80, rows: 24, cwd, env,
       ...(windows && { useConptyDll: true }),
     } };
@@ -156,17 +188,23 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
 
   async function start(data, settings) {
     const mode = data?.mode || data?.provider || 'codex';
-    if (!['shell', 'codex', 'claude'].includes(mode)) throw requestError(400, 'Choose a local shell, ChatGPT, or Claude.');
+    if (!['shell', 'codex', 'claude', 'claude-code'].includes(mode)) {
+      throw requestError(400, 'Choose Local shell, ChatGPT, Claude, or Claude Code.');
+    }
     const board = data?.board || 'local';
     const agent = data?.agent || 'driver';
     if (!allowedName.test(board) || !allowedName.test(agent)) throw requestError(400, 'Invalid Board or agent.');
     const key = [board, agent, mode].join('/');
     const existing = sessions.get(known.get(key));
     if (existing && !existing.ended && !data?.launchWithSettings) return { session: existing.id };
-    const profile = mode !== 'shell' && await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
+    const profile = (mode === 'codex' || mode === 'claude') &&
+      await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
     let launch;
     try { if (mode !== 'claude') launch = await nativeLaunch(mode, board, profile, settings); }
-    catch { throw requestError(503, 'Could not prepare the local terminal. Check the CLI and run npm ci in this checkout.'); }
+    catch (error) {
+      if (error.status) throw error;
+      throw requestError(503, 'Could not prepare the local terminal. Check the CLI and run npm ci in this checkout.');
+    }
     if (closed) throw requestError(503, 'The backend is shutting down.');
     // Check for a session after filesystem or sign-in work. Spawn and register without yielding.
     const current = sessions.get(known.get(key));

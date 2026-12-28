@@ -39,6 +39,8 @@ npm run ai -- chat claude "Say hello"
 
 Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disconnect chatgpt` or `npm run ai -- disconnect claude` to clear a connection from this backend.
 
+**Claude subscription in Terminal.** Install the [official Claude Code CLI](https://code.claude.com/docs/en/quickstart) on the computer running AGI Connector. In **Accounts**, select **Open Claude Code** and follow the CLI's sign-in prompts. The CLI manages its own sign-in and opens in the selected Board's workspace. If the executable is outside your `PATH`, set `AGICONNECTOR_CLAUDE_BIN` to its full path before starting the Board. On Windows, use the native executable. **Add Claude** connects a Claude Console API key for Board Talk and teams.
+
 ## Run a local team
 
 1. Ask Dot in the main **Talk** conversation in plain English. For example, “Have one worker check the ingestion plan and another review the physics checks for our fusion dataset.” Dot uses the conversation to pick up follow-ups and can also delegate clearly scoped work that benefits from parallel analysis.
