@@ -508,6 +508,101 @@ test('a team awaiting validation uses the Dot account saved before it starts', {
   assert.equal(await running.promise, profile.id);
 });
 
+test('larger teams plan and run in waves, retain every report, and stop queued workers', { timeout: 15000 }, async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-large-team-'));
+  const release = Promise.withResolvers();
+  const assignments = Array.from({ length: 11 }, (_, index) => ({ title: 'Role ' + (index + 1), task: 'Review part ' + (index + 1) }));
+  let running = 0;
+  let peak = 0;
+  let cancelledStarts = 0;
+  let continuations = 0;
+  let summaries = 0;
+  const providers = {
+    status: async () => ({ state: 'connected' }),
+    async chat(provider, messages, signal, options) {
+      const prompt = messages.at(-1).content;
+      if (options.instructions) {
+        const ticket = /"ticket":"([a-f0-9]{32})"/.exec(options.instructions)[1];
+        return JSON.stringify({ ticket, action: 'run_team', objective: 'Review eleven parts',
+          totalWorkers: assignments.length, workers: assignments.slice(0, 6) });
+      }
+      if (prompt.startsWith('Continue the team plan')) {
+        continuations++;
+        return JSON.stringify({ workers: assignments.slice(6) });
+      }
+      if (prompt.startsWith('Root assigned')) {
+        running++;
+        peak = Math.max(peak, running);
+        try {
+          if (prompt.includes('Cancelled larger team')) {
+            cancelledStarts++;
+            await delay(30000, undefined, { signal });
+          } else await release.promise;
+          const role = /Role: Role (\d+)/.exec(prompt)?.[1];
+          return 'Proof[' + role + '] ' + 'Evidence. '.repeat(350);
+        } finally { running--; }
+      }
+      if (prompt.startsWith('Act as Root. Condense')) {
+        summaries++;
+        return prompt.match(/Proof\[\d+\]/g).join(' ');
+      }
+      if (prompt.startsWith('Act as Root. Integrate')) {
+        assert.deepEqual(prompt.match(/Proof\[\d+\]/g), assignments.map((_, index) => 'Proof[' + (index + 1) + ']'));
+        return 'Combined every worker report';
+      }
+      return 'Ordinary reply';
+    },
+  };
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state, providers });
+  t.after(async () => {
+    release.resolve();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
+  const headers = { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' };
+  const board = '/superintellegence/api/board-workers/boards/wider-team';
+  const talk = board + '/talk';
+  async function call(path, body, status = 200) {
+    const response = await fetch(origin + path, { headers, method: body === undefined ? 'GET' : 'POST', body: JSON.stringify(body) });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+  async function waitFor(path, accepts) {
+    for (let i = 0; i < 100; i++) {
+      const result = await call(path);
+      if (accepts(result)) return result;
+      await delay(20);
+    }
+    assert.fail('Larger team did not reach the expected state');
+  }
+  const waves = ({ runs }) => runs[0]?.workers.filter(worker => worker.status === 'running').length === 8;
+  await call(talk + '/messages', { client_id: randomUUID(), text: 'Have a worker review each of these eleven parts.' });
+  const [run] = (await waitFor(board, waves)).runs;
+  assert.equal(continuations, 1);
+  assert.deepEqual(run.workers.map(worker => worker.id), assignments.map((_, index) => 'w' + (index + 1)));
+  assert.equal(run.workers.filter(worker => worker.status === 'queued').length, 3);
+  await call('/api/chat', { provider: 'chatgpt', messages: [{ role: 'user', content: 'Check the direct request limit.' }] }, 429);
+  release.resolve();
+  await waitFor(talk, result => result.messages.some(message => message.text === 'Combined every worker report'));
+  assert.equal(summaries, 3);
+  assert.equal(peak, 8);
+  const report = board + '/runs/' + run.id + '/workers/w11';
+  assert.match((await call(report)).worker.result, /Proof\[11\]/);
+  const terminals = '/superintellegence/api/board-terminal/sessions';
+  const connection = await call(terminals, { board: 'wider-team', run: run.id, worker: 'w11' });
+  const output = await fetch(origin + terminals + '/' + connection.session + '/output', { headers });
+  assert.match(await output.text(), /Proof\[11\]/);
+  assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
+
+  await call(talk + '/messages', { client_id: randomUUID(), text: '/team Cancelled larger team', team: assignments });
+  await waitFor(board, result => result.runs.length === 2 && waves(result));
+  await call(talk + '/stop', {});
+  await waitFor(board, result => result.runs[0].workers.every(worker => worker.status === 'stopped'));
+  assert.equal(cancelledStarts, 8);
+});
+
 test('simultaneous browser panes opening the same shell share one session', async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-shell-'));
   let launches = 0;

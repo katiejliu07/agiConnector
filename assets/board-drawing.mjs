@@ -79,8 +79,8 @@ export function createBoardDrawing(board, lookup, { canClose = () => false, show
 
   function agentDrawing(item) {
     const { x, y, w, h, values = {} } = item;
-    const state = workingStates.has(values.agent_status) ? 'working' : 'idle';
-    const status = !isAgent(item) ? 'Planned' : state === 'working' ? 'Working' : 'Idle';
+    const state = workingStates.has(values.agent_status) ? 'working' : values.agent_status === 'queued' ? 'queued' : 'idle';
+    const status = isAgent(item) ? { working: 'Working', queued: 'Queued', idle: 'Idle' }[state] : 'Planned';
     const model = typeof values.agent_model === 'string' ? values.agent_model.trim() : '';
     const speed = values.agent_provider === 'codex' ? agentSpeeds.get(values.agent_speed) : '';
     const telemetry = [model || (!isAgent(item) ? 'Architecture' : 'Model unassigned'), speed].filter(Boolean).join(' · ');

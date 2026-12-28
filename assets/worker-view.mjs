@@ -137,7 +137,7 @@ export function managedWorkerView(pane, status, { request = workerRequest, inter
       const result = await request(state.path, { signal: state.controller.signal });
       if (active !== state || state.controller.signal.aborted) return;
       const worker = result.worker || {};
-      const label = workerActivity(worker) === 'working' ? 'Working' : 'Idle';
+      const label = { working: 'Working', queued: 'Queued', idle: 'Idle' }[workerActivity(worker)];
       heading.textContent = (providers[worker.provider] || state.provider) + ' · ' + label;
       status.textContent = state.title + ' · ' + label;
       renderLog(state, result);

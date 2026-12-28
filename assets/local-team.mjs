@@ -23,7 +23,6 @@ export function createLocalTeam() {
   let session;
 
   add.addEventListener('click', () => {
-    if (rows.children.length >= 4) return;
     const row = document.createElement('fieldset');
     row.className = 'talk-dot-model-fields';
     row.innerHTML = `<label>Worker role<input name="title" maxlength="80" required></label>
@@ -34,11 +33,9 @@ export function createLocalTeam() {
       ...profiles.map(profile => new Option(profileLabel(profile), profile.id)));
     row.querySelector('button').addEventListener('click', () => {
       row.remove();
-      add.disabled = false;
       add.focus();
     });
     rows.append(row);
-    add.disabled = rows.children.length >= 4;
     row.querySelector('input').focus();
   });
   form.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());

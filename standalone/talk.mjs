@@ -106,7 +106,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
         : dot.id === 'primary' ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue)) : {};
       const answer = decision.objective ? await teams.run({
-        board: dot.board, objective: decision.objective, supplied: decision.supplied,
+        board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers,
         rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
         context, signal,
       }) : decision.reply ?? await ask(provider, context, signal, options);

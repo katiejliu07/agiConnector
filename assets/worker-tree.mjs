@@ -1,10 +1,11 @@
-import { agentCardSize, applyChanges, isAgent, isId, rootAgentId } from './model.mjs';
+import { agentCardSize, applyChanges, drawingEditLimit, isAgent, isId, rootAgentId } from './model.mjs';
 import { layoutAgentTree } from './agent-tree-layout.mjs';
 
 export const isManagedWorker = item => isAgent(item) && typeof item.values?.agent_run === 'string' && typeof item.values?.agent_worker === 'string';
 export const workerActivity = worker => {
   if (worker.display_status === 'working' || worker.display_status === 'idle') return worker.display_status;
-  return worker.status === 'running' || worker.status === 'stopping' ? 'working' : 'idle';
+  if (worker.status === 'running' || worker.status === 'stopping') return 'working';
+  return worker.status === 'queued' ? 'queued' : 'idle';
 };
 export function closeableWorkers(runs) {
   const finished = new Set(['done', 'failed', 'stopped']);
@@ -144,5 +145,8 @@ export function compactWorkerLayout(board) {
     const node = byId.get(id);
     if (node.x !== position.x || node.y !== position.y) changes.push({ id, patch: position });
   }
-  return changes.length ? applyChanges(board, { items: changes }) : board;
+  for (let offset = 0; offset < changes.length; offset += drawingEditLimit) {
+    board = applyChanges(board, { items: changes.slice(offset, offset + drawingEditLimit) });
+  }
+  return board;
 }

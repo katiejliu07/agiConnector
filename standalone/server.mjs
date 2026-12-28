@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { localRequestsPerAccount } from '../assets/multiagent-defaults.mjs';
 import { createProviders, requestError } from './providers.mjs';
 import { createAccounts } from './accounts.mjs';
 import { stateDirectory } from './state.mjs';
@@ -124,8 +125,50 @@ export async function startConnector({ port = 4396, board, state, providers = cr
   const sessionBytes = Buffer.from(sessionToken);
   const busy = new Map();
   const changing = new Set();
+  const queued = new Map();
   const accountStore = state && createAccounts({ state, base: providers, factory: accountFactory });
   let address;
+
+  function startQueued(id) {
+    const waiting = queued.get(id);
+    if (!waiting || changing.has(id)) return;
+    let count = busy.get(id) || 0;
+    while (waiting.size && count < localRequestsPerAccount) {
+      const next = waiting.values().next().value;
+      waiting.delete(next);
+      busy.set(id, ++count);
+      next();
+    }
+    if (!waiting.size) queued.delete(id);
+  }
+
+  function reserve(id, signal, wait) {
+    signal?.throwIfAborted();
+    const count = busy.get(id) || 0;
+    if (count < localRequestsPerAccount && !changing.has(id) && !queued.has(id)) {
+      busy.set(id, count + 1);
+      return;
+    }
+    if (!wait) throw requestError(429, 'Wait for a request on this account to finish.');
+    const waiting = queued.get(id) || new Set();
+    queued.set(id, waiting);
+    // A team can have many workers sharing the same Stop signal.
+    const cancel = signal && AbortSignal.any([signal]);
+    return new Promise((resolve, reject) => {
+      function ready() {
+        cancel?.removeEventListener('abort', abort);
+        resolve();
+      }
+      function abort() {
+        waiting.delete(ready);
+        if (!waiting.size) queued.delete(id);
+        reject(cancel.reason);
+      }
+      cancel?.addEventListener('abort', abort, { once: true });
+      waiting.add(ready);
+      startQueued(id);
+    });
+  }
 
   async function changeAccount(id, operation) {
     if (busy.has(id) || changing.has(id)) throw requestError(409, 'Wait for requests on this account to finish.');
@@ -134,21 +177,28 @@ export async function startConnector({ port = 4396, board, state, providers = cr
       await operation();
     } finally {
       changing.delete(id);
+      startQueued(id);
     }
   }
 
-  async function ask(provider, conversation, signal, options) {
-    const selected = accountStore && await accountStore.select(provider, options?.accountId);
-    const id = selected?.id || provider;
-    const count = busy.get(id) || 0;
-    if (count >= 4 || changing.has(id)) throw requestError(429, 'Wait for a request on this account to finish.');
+  async function ask(provider, conversation, signal, options = {}) {
     signal?.throwIfAborted();
-    busy.set(id, count + 1);
-    try { return await (selected?.client || providers).chat(provider, conversation, signal, options); }
-    finally {
+    // A pinned team request can wait for a slot before probing the provider.
+    const selection = accountStore && (!options.queue || !options.accountId)
+      ? await accountStore.select(provider, options.accountId) : undefined;
+    const id = selection?.id || (accountStore && options.accountId) || provider;
+    await reserve(id, signal, options.queue);
+    try {
+      signal?.throwIfAborted();
+      const selected = options.queue && accountStore ? await accountStore.select(provider, id) : selection;
+      signal?.throwIfAborted();
+      const messages = typeof conversation === 'function' ? conversation() : conversation;
+      return await (selected?.client || providers).chat(provider, messages, signal, options);
+    } finally {
       const remaining = busy.get(id) - 1;
       if (remaining) busy.set(id, remaining);
       else busy.delete(id);
+      startQueued(id);
     }
   }
 

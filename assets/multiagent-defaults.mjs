@@ -1,3 +1,5 @@
+export const localRequestsPerAccount = 8;
+
 // Initial settings from the Multiagent dashboard.
 export const routingDefaults = {
   "routes": {

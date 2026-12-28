@@ -138,7 +138,7 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
       const data = await payload();
       if (data?.run || data?.worker) {
         const { board, run, worker } = data;
-        if (!new RegExp('^' + boardPattern + '$').test(board || '') || !/^[a-f0-9]{12}$/.test(run || '') || !/^w[1-4]$/.test(worker || '')) {
+        if (!new RegExp('^' + boardPattern + '$').test(board || '') || !/^[a-f0-9]{12}$/.test(run || '') || !/^w[1-9]\d*$/.test(worker || '')) {
           throw requestError(400, 'Invalid Board or worker.');
         }
         return send(terminals.watch(['report', board, run, worker].join('/'), () => teams.worker(board, run, worker)));
@@ -161,7 +161,7 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
     }
     const roster = route && new RegExp('^/boards/(' + boardPattern + ')$').exec(route);
     if (roster && !write) return send({ runs: teams.roster(roster[1]) });
-    const worker = route && /^\/boards\/([\w-]{1,80})\/runs\/([a-f0-9]{12})\/workers\/(w[1-4])(?:\/(settings))?$/.exec(route);
+    const worker = route && /^\/boards\/([\w-]{1,80})\/runs\/([a-f0-9]{12})\/workers\/(w[1-9]\d*)(?:\/(settings))?$/.exec(route);
     if (worker) {
       const data = write ? await payload() : undefined;
       if (write && (!worker[4] || !data?.operation)) throw requestError(400, 'Choose a worker operation.');

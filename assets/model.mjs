@@ -9,6 +9,7 @@ export const kinds = ['card', 'note', 'box', 'ellipse', 'text', 'arrow', 'ink', 
 export const fieldKinds = ['text', 'number', 'date', 'checkbox', 'url', 'json'];
 export const rootAgentId = 'root-agent';
 export const agentCardSize = { width: 252, height: 72 };
+export const drawingEditLimit = 1200;
 export const isId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
 export const id = () => crypto.randomUUID();
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -52,12 +53,22 @@ function cleanItem(raw) {
   };
 }
 
+function keepDrawingItems(items) {
+  let remaining = drawingEditLimit;
+  return items.filter(item => {
+    const values = item?.values;
+    const managed = (item?.kind === 'card' || item?.kind === 'arrow') && values?.agent_managed === true &&
+      isId(values.agent_run) && isId(values.agent_worker);
+    return managed || remaining-- > 0;
+  });
+}
+
 export function cleanBoard(raw = {}) {
   return {
     name: text(raw.name, 60).trim() || 'Untitled workspace',
     description: text(raw.description, 240),
     types: (Array.isArray(raw.types) ? raw.types : []).slice(0, 50).map(cleanType).filter(Boolean),
-    items: (Array.isArray(raw.items) ? raw.items : []).slice(0, 1200).map(cleanItem).filter(Boolean)
+    items: keepDrawingItems(Array.isArray(raw.items) ? raw.items : []).map(cleanItem).filter(Boolean)
   };
 }
 
@@ -78,7 +89,7 @@ export function applyChanges(board, changes) {
   }
   if (Array.isArray(items)) {
     const byId = new Map(board.items.map(item => [item.id, item]));
-    for (const action of items.slice(0, 1200)) {
+    for (const action of items.slice(0, drawingEditLimit)) {
       if (!isId(action?.id)) continue;
       if (action.remove === true) {
         byId.delete(action.id);
@@ -88,7 +99,7 @@ export function applyChanges(board, changes) {
         if (update && (current || action.create === true)) byId.set(action.id, update);
       }
     }
-    next.items = [...byId.values()].slice(0, 1200);
+    next.items = keepDrawingItems([...byId.values()]);
   }
   return next;
 }

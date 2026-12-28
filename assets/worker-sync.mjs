@@ -1,5 +1,5 @@
 import { workerRequest } from './worker-api.mjs';
-import { rootAgentId } from './model.mjs';
+import { drawingEditLimit, rootAgentId } from './model.mjs';
 import { workerTreeChanges } from './worker-tree.mjs';
 
 export function createWorkerSync({ getBoard, onChanges, onRoster, onError, request = workerRequest, interval = 1500 }) {
@@ -27,7 +27,9 @@ export function createWorkerSync({ getBoard, onChanges, onRoster, onError, reque
       if (signal.aborted || active !== state || !Array.isArray(result.runs)) return;
       onRoster?.(state.board, result.runs);
       const changes = workerTreeChanges(getBoard(), result.runs);
-      if (changes.items.length) onChanges(changes);
+      for (let offset = 0; offset < changes.items.length; offset += drawingEditLimit) {
+        onChanges({ items: changes.items.slice(offset, offset + drawingEditLimit) });
+      }
       lastError = '';
     } catch (error) {
       if (!signal.aborted && active === state) onRoster?.(state.board, []);
