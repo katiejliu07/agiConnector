@@ -146,6 +146,7 @@ export function createProviders({
 } = {}) {
   let login;
   let loginError;
+  let loginStatus;
   let claude;
   let execFlags;
 
@@ -162,7 +163,14 @@ export function createProviders({
 
   async function chatgptStatus() {
     if (login) return { state: 'connecting', url: login.url };
-    const { error } = await runCodex(['login', 'status']);
+    if (!loginStatus) {
+      const check = runCodex(['login', 'status']).finally(() => {
+        if (loginStatus === check) loginStatus = undefined;
+      });
+      loginStatus = check;
+    }
+    const { error } = await loginStatus;
+    if (login) return { state: 'connecting', url: login.url };
     if (!error) return { state: 'connected' };
     if (error.code === 'ENOENT') return { state: 'missing' };
     return { state: 'disconnected', message: loginError };
@@ -206,6 +214,7 @@ export function createProviders({
 
     connectChatgpt() {
       if (login) return;
+      loginStatus = undefined;
       const attempt = { controller: new AbortController(), url: undefined };
       login = attempt;
       loginError = undefined;
@@ -235,6 +244,7 @@ export function createProviders({
         return;
       }
       const { error } = await runCodex(['logout']);
+      loginStatus = undefined;
       if (error) throw requestError(502, 'Codex could not sign out. Try again.');
       loginError = undefined;
     },

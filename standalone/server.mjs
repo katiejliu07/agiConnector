@@ -5,7 +5,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { localRequestsPerAccount } from '../assets/multiagent-defaults.mjs';
 import { createProviders, requestError } from './providers.mjs';
 import { createAccounts } from './accounts.mjs';
 import { stateDirectory } from './state.mjs';
@@ -125,48 +124,31 @@ export async function startConnector({ port = 4396, board, state, providers = cr
   const sessionBytes = Buffer.from(sessionToken);
   const busy = new Map();
   const changing = new Set();
-  const queued = new Map();
+  const waitingForAccount = new Map();
   const accountStore = state && createAccounts({ state, base: providers, factory: accountFactory });
   let address;
 
-  function startQueued(id) {
-    const waiting = queued.get(id);
-    if (!waiting || changing.has(id)) return;
-    let count = busy.get(id) || 0;
-    while (waiting.size && count < localRequestsPerAccount) {
-      const next = waiting.values().next().value;
-      waiting.delete(next);
-      busy.set(id, ++count);
-      next();
-    }
-    if (!waiting.size) queued.delete(id);
-  }
-
-  function reserve(id, signal, wait) {
+  function reserve(id, signal, canWaitForAccount) {
     signal?.throwIfAborted();
-    const count = busy.get(id) || 0;
-    if (count < localRequestsPerAccount && !changing.has(id) && !queued.has(id)) {
-      busy.set(id, count + 1);
+    if (!changing.has(id)) {
+      busy.set(id, (busy.get(id) || 0) + 1);
       return;
     }
-    if (!wait) throw requestError(429, 'Wait for a request on this account to finish.');
-    const waiting = queued.get(id) || new Set();
-    queued.set(id, waiting);
-    // A team can have many workers sharing the same Stop signal.
-    const cancel = signal && AbortSignal.any([signal]);
+    if (!canWaitForAccount) throw requestError(409, 'Wait for the change to this account to finish.');
+    const waiting = waitingForAccount.get(id) || new Set();
+    waitingForAccount.set(id, waiting);
     return new Promise((resolve, reject) => {
       function ready() {
-        cancel?.removeEventListener('abort', abort);
+        signal?.removeEventListener('abort', abort);
         resolve();
       }
       function abort() {
         waiting.delete(ready);
-        if (!waiting.size) queued.delete(id);
-        reject(cancel.reason);
+        if (!waiting.size) waitingForAccount.delete(id);
+        reject(signal.reason);
       }
-      cancel?.addEventListener('abort', abort, { once: true });
+      signal?.addEventListener('abort', abort, { once: true });
       waiting.add(ready);
-      startQueued(id);
     });
   }
 
@@ -177,20 +159,26 @@ export async function startConnector({ port = 4396, board, state, providers = cr
       await operation();
     } finally {
       changing.delete(id);
-      startQueued(id);
+      const waiting = waitingForAccount.get(id);
+      if (waiting?.size) {
+        waitingForAccount.delete(id);
+        busy.set(id, waiting.size);
+        for (const ready of waiting) ready();
+      }
     }
   }
 
-  async function ask(provider, conversation, signal, options = {}) {
+  async function ask(provider, conversation, stopSignal, options = {}) {
+    // Give each provider call its own signal. A large team shares one Stop control.
+    const signal = stopSignal && AbortSignal.any([stopSignal]);
     signal?.throwIfAborted();
-    // A pinned team request can wait for a slot before probing the provider.
-    const selection = accountStore && (!options.queue || !options.accountId)
+    const selection = accountStore && (!options.waitForAccount || !options.accountId)
       ? await accountStore.select(provider, options.accountId) : undefined;
     const id = selection?.id || (accountStore && options.accountId) || provider;
-    await reserve(id, signal, options.queue);
+    await reserve(id, signal, options.waitForAccount);
     try {
       signal?.throwIfAborted();
-      const selected = options.queue && accountStore ? await accountStore.select(provider, id) : selection;
+      const selected = options.waitForAccount && accountStore ? await accountStore.select(provider, id) : selection;
       signal?.throwIfAborted();
       const messages = typeof conversation === 'function' ? conversation() : conversation;
       return await (selected?.client || providers).chat(provider, messages, signal, options);
@@ -198,7 +186,6 @@ export async function startConnector({ port = 4396, board, state, providers = cr
       const remaining = busy.get(id) - 1;
       if (remaining) busy.set(id, remaining);
       else busy.delete(id);
-      startQueued(id);
     }
   }
 

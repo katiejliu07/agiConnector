@@ -1,4 +1,4 @@
-import { localRequestsPerAccount, practiceDefaults, routingDefaults } from './multiagent-defaults.mjs';
+import { practiceDefaults, routingDefaults } from './multiagent-defaults.mjs';
 import { refreshAccounts } from './local-accounts.mjs';
 import { refreshPlugins } from './multiagent-plugins.mjs';
 import { workerRequest } from './worker-api.mjs';
@@ -134,7 +134,7 @@ function initRouting() {
   }
   const concurrency = document.createElement('p');
   concurrency.className = 'quiet';
-  concurrency.textContent = `Root chooses the team size. Each account runs up to ${localRequestsPerAccount} requests at a time, with additional workers waiting for a slot.`;
+  concurrency.textContent = 'Root chooses the team size. Workers run in parallel, subject to your AI providers’ usage limits.';
   $('routing-defaults').append(concurrency);
   renderDiagram();
   workerRequest('/settings').then(({ settings: values }) => {

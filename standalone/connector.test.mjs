@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { createProviders } from './providers.mjs';
+import { createProviders, requestError } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
 import { createTalk } from './talk.mjs';
 import { createTerminals } from './terminal.mjs';
@@ -45,13 +45,17 @@ test('the gateway serves and protects the original Board workspace backend', asy
 
 test('a fresh installation can connect and chat with each provider independently', async t => {
   let codexConnected = false;
+  let loginChecks = 0;
   let finishLogin;
   let claudeFailure;
   const mockKey = ['sk', 'ant', 'local_test_key_only'].join('-');
   const loginUrl = 'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test';
   const accounts = createProviders({
     async runCodex(args, options) {
-      if (args.join(' ') === 'login status') return { error: codexConnected ? null : { code: 1 } };
+      if (args.join(' ') === 'login status') {
+        loginChecks++;
+        return { error: codexConnected ? null : { code: 1 } };
+      }
       if (args.join(' ') === 'exec --help') {
         return { stdout: basicExecHelp + '\n      --ignore-user-config\n      --ignore-rules\n      --no-subagents' };
       }
@@ -119,6 +123,10 @@ test('a fresh installation can connect and chat with each provider independently
   assert.deepEqual((await status()).chatgpt, { state: 'connecting', url: loginUrl });
   finishLogin();
   assert.equal((await status()).chatgpt.state, 'connected');
+  const checksBefore = loginChecks;
+  const simultaneous = await Promise.all(Array.from({ length: 12 }, () => accounts.status('chatgpt')));
+  assert(simultaneous.every(result => result.state === 'connected'));
+  assert.equal(loginChecks, checksBefore + 1);
   assert.deepEqual(await (await app('/api/chat', prompt)).json(), { answer: 'ChatGPT reply' });
   const limited = await app('/api/chat', {
     provider: 'chatgpt', messages: [{ role: 'user', content: 'Check limit' }],
@@ -508,7 +516,7 @@ test('a team awaiting validation uses the Dot account saved before it starts', {
   assert.equal(await running.promise, profile.id);
 });
 
-test('larger teams plan and run in waves, retain every report, and stop queued workers', { timeout: 15000 }, async t => {
+test('larger teams run without a slot cap, retain provider errors, and stop together', { timeout: 15000 }, async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-large-team-'));
   const release = Promise.withResolvers();
   const assignments = Array.from({ length: 11 }, (_, index) => ({ title: 'Role ' + (index + 1), task: 'Review part ' + (index + 1) }));
@@ -517,6 +525,7 @@ test('larger teams plan and run in waves, retain every report, and stop queued w
   let cancelledStarts = 0;
   let continuations = 0;
   let summaries = 0;
+  const rateLimitMessage = 'The fixture provider rate-limited this worker.';
   const providers = {
     status: async () => ({ state: 'connected' }),
     async chat(provider, messages, signal, options) {
@@ -539,15 +548,20 @@ test('larger teams plan and run in waves, retain every report, and stop queued w
             await delay(30000, undefined, { signal });
           } else await release.promise;
           const role = /Role: Role (\d+)/.exec(prompt)?.[1];
+          if (role === '10') throw requestError(429, rateLimitMessage);
           return 'Proof[' + role + '] ' + 'Evidence. '.repeat(350);
         } finally { running--; }
       }
       if (prompt.startsWith('Act as Root. Condense')) {
         summaries++;
-        return prompt.match(/Proof\[\d+\]/g).join(' ');
+        const findings = prompt.match(/Proof\[\d+\]/g) || [];
+        if (prompt.includes(rateLimitMessage)) findings.push(rateLimitMessage);
+        return findings.join(' ');
       }
       if (prompt.startsWith('Act as Root. Integrate')) {
-        assert.deepEqual(prompt.match(/Proof\[\d+\]/g), assignments.map((_, index) => 'Proof[' + (index + 1) + ']'));
+        const expected = assignments.map((_, index) => 'Proof[' + (index + 1) + ']').filter(report => report !== 'Proof[10]');
+        assert.deepEqual(prompt.match(/Proof\[\d+\]/g), expected);
+        assert(prompt.includes(rateLimitMessage));
         return 'Combined every worker report';
       }
       return 'Ordinary reply';
@@ -577,17 +591,20 @@ test('larger teams plan and run in waves, retain every report, and stop queued w
     }
     assert.fail('Larger team did not reach the expected state');
   }
-  const waves = ({ runs }) => runs[0]?.workers.filter(worker => worker.status === 'running').length === 8;
+  const allRunning = ({ runs }) => runs[0]?.workers.length === assignments.length &&
+    runs[0].workers.every(worker => worker.status === 'running');
   await call(talk + '/messages', { client_id: randomUUID(), text: 'Have a worker review each of these eleven parts.' });
-  const [run] = (await waitFor(board, waves)).runs;
+  const [run] = (await waitFor(board, allRunning)).runs;
   assert.equal(continuations, 1);
   assert.deepEqual(run.workers.map(worker => worker.id), assignments.map((_, index) => 'w' + (index + 1)));
-  assert.equal(run.workers.filter(worker => worker.status === 'queued').length, 3);
-  await call('/api/chat', { provider: 'chatgpt', messages: [{ role: 'user', content: 'Check the direct request limit.' }] }, 429);
+  assert.equal((await call('/api/chat', { provider: 'chatgpt', messages: [{ role: 'user', content: 'Send an overlapping direct request.' }] })).answer, 'Ordinary reply');
   release.resolve();
   await waitFor(talk, result => result.messages.some(message => message.text === 'Combined every worker report'));
   assert.equal(summaries, 3);
-  assert.equal(peak, 8);
+  assert.equal(peak, assignments.length);
+  const limited = (await call(board + '/runs/' + run.id + '/workers/w10')).worker;
+  assert.equal(limited.status, 'failed');
+  assert.equal(limited.error, rateLimitMessage);
   const report = board + '/runs/' + run.id + '/workers/w11';
   assert.match((await call(report)).worker.result, /Proof\[11\]/);
   const terminals = '/superintellegence/api/board-terminal/sessions';
@@ -597,10 +614,10 @@ test('larger teams plan and run in waves, retain every report, and stop queued w
   assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
 
   await call(talk + '/messages', { client_id: randomUUID(), text: '/team Cancelled larger team', team: assignments });
-  await waitFor(board, result => result.runs.length === 2 && waves(result));
+  await waitFor(board, result => result.runs.length === 2 && allRunning(result));
   await call(talk + '/stop', {});
   await waitFor(board, result => result.runs[0].workers.every(worker => worker.status === 'stopped'));
-  assert.equal(cancelledStarts, 8);
+  assert.equal(cancelledStarts, assignments.length);
 });
 
 test('simultaneous browser panes opening the same shell share one session', async t => {
