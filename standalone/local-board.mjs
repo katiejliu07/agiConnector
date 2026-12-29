@@ -13,7 +13,7 @@ const workerRoot = '/superintellegence/api/board-workers';
 const terminalRoot = '/superintellegence/api/board-terminal';
 const boardPattern = '[A-Za-z0-9_-]{1,80}';
 const defaults = { ...routingDefaults, codex_model: '', claude_model: '', access: 'read' };
-const modelId = /^[a-zA-Z0-9_.-]{1,80}$/;
+const modelId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
 
 export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
   const db = new DatabaseSync(join(state, 'interface.sqlite'));
@@ -98,14 +98,23 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
     const key = 'agent/' + board + '/' + agent;
     const current = setting(key) || { model: 'default', reasoning_effort: 'medium', speed: 'normal' };
     if (!data) return current;
-    const { model, reasoning_effort, speed, provider, accountId } = data;
+    const { model, reasoning_effort, speed, provider = current.provider, accountId } = data;
     if (typeof model !== 'string' || !modelId.test(model) ||
         !['low', 'medium', 'high', 'xhigh', 'max'].includes(reasoning_effort) ||
-        !['normal', 'fast', 'ultrafast'].includes(speed)) {
+        !['normal', 'fast', 'ultrafast'].includes(speed) ||
+        (provider !== undefined && !['codex', 'claude', 'claude-code'].includes(provider))) {
       throw requestError(400, 'Choose a supported model, effort, and speed.');
     }
+    if (provider === 'claude-code' && accountId) throw requestError(400, 'Claude Code uses the Board’s subscription profile.');
     if (accountId) await resolveAccount(provider === 'claude' ? 'claude' : 'chatgpt', accountId);
-    const result = { model, reasoning_effort, speed, ...(accountId && { accountId }) };
+    if (provider === 'claude' && model !== 'default') {
+      const profile = (await profiles()).find(row => row.provider === 'claude' && row.state === 'connected' &&
+        (!accountId || row.id === accountId));
+      if (!profile?.models?.some(choice => choice.id === model)) {
+        throw requestError(409, 'Choose a Claude model available to this account.');
+      }
+    }
+    const result = { model, reasoning_effort, speed, ...(provider && { provider }), ...(accountId && { accountId }) };
     save(key, result);
     return result;
   }

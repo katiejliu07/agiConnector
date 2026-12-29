@@ -19,6 +19,8 @@ In the browser, open **Boards → Multiagent settings → Accounts**. Connect th
 
 You can keep ChatGPT and Claude connected in the same local installation. Dots and team workers can reuse a connected profile without signing in again. To use both providers in one team, name their connected profiles in your Talk request. Each request uses the credentials of its selected profile. Your GitHub login controls access to the repository and is separate from these AI connections.
 
+Open **Root agent** on the Dashboard to choose **ChatGPT**, **Claude API**, or **Claude Code** for its terminal. Choose a model, save, and select **Open with saved settings**. Claude API lists the models from your selected API account. Claude Code uses the Board’s subscription sign-in and accepts its model aliases. The main Dot’s **Model and effort** menu selects the API account and model for Talk and team runs. A Claude API connection can run those workflows on its own.
+
 The commands below manage the original ChatGPT and Claude profiles from a second terminal.
 
 **ChatGPT.** Install the latest [official Codex CLI](https://learn.chatgpt.com/docs/cli). Check that `codex --version` works. On Windows use the standalone native executable, or set `AGICONNECTOR_CODEX_BIN` to its full path.

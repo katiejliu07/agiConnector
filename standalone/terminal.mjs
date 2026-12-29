@@ -164,7 +164,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     }
   }
 
-  function claudeTerminal(session, accountId) {
+  function claudeTerminal(session, accountId, model) {
     let history = [];
     let buffer = '';
     let pasting = false;
@@ -180,7 +180,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
         while (messages.length > 1 && messages.reduce((sum, turn) => sum + turn.content.length, 0) > 30000) {
           messages.splice(0, 2);
         }
-        const answer = await ask('claude', messages, controller.signal, { accountId });
+        const answer = await ask('claude', messages, controller.signal, { accountId, model });
         history = [...messages, { role: 'assistant', content: answer }];
         if (!session.ended) push(session, 'output', '\r\n' + answer.replace(/\r?\n/g, '\r\n') + '\r\n');
       } catch (error) {
@@ -245,6 +245,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (mode === 'claude-code' || mode === 'claude-code-login') {
       ({ command, env } = await claudeCodeProfile(state, board));
       if (mode === 'claude-code-login') args = ['auth', 'login'];
+      else if (settings?.model && settings.model !== 'default') args = ['--model=' + settings.model];
     } else {
       env.CODEX_HOME = join(profile?.directory || state, 'codex');
       await mkdir(env.CODEX_HOME, { recursive: true, mode: 0o700 });
@@ -272,7 +273,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
   }
 
   async function start(data, settings) {
-    const mode = data?.mode || data?.provider || 'codex';
+    const mode = data?.mode || settings?.provider || data?.provider || 'codex';
     if (!['shell', 'codex', 'claude', 'claude-code', 'claude-code-login'].includes(mode)) {
       throw requestError(400, 'Choose Local shell, ChatGPT, Claude, or Claude Code.');
     }
@@ -313,7 +314,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       });
       if (mode === 'claude-code-login') session.expiry = setTimeout(() => stop(session, 1), 5 * 60 * 1000).unref();
     } else {
-      session.process = claudeTerminal(session, profile.id);
+      session.process = claudeTerminal(session, profile.id, settings?.model);
     }
     known.set(key, session.id);
     sessions.set(session.id, session);

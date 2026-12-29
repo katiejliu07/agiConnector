@@ -88,13 +88,16 @@ function refreshClaudeCode() {
   if (checkingClaudeCode) return checkingClaudeCode.promise;
   const check = { controller: new AbortController() };
   checkingClaudeCode = check;
-  check.promise = terminalRequest('/accounts/claude-code?board=' + encodeURIComponent(accountBoard), undefined,
-    check.controller.signal).then(({ state }) => {
+  check.promise = loadClaudeCodeStatus(accountBoard, check.controller.signal).then(({ state }) => {
     if (checkingClaudeCode === check) renderClaudeCode(state);
   }, () => {
     if (checkingClaudeCode === check) renderClaudeCode('unavailable');
   }).finally(() => { if (checkingClaudeCode === check) checkingClaudeCode = undefined; });
   return check.promise;
+}
+
+export function loadClaudeCodeStatus(board, signal) {
+  return terminalRequest('/accounts/claude-code?board=' + encodeURIComponent(board), undefined, signal);
 }
 
 async function disconnectClaudeCode() {

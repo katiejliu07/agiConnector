@@ -49,6 +49,9 @@ test('a fresh installation can use both provider connections without mixing cred
   let loginChecks = 0;
   let finishLogin;
   let claudeFailure;
+  const selectedClaude = 'claude-opus-test';
+  const claudeModels = [{ id: 'claude-sonnet-test', label: 'Claude Sonnet test' }, { id: selectedClaude, label: 'Claude Opus test' }];
+  const claudeOnlyCalls = [];
   const mockKey = ['sk', 'ant', 'local_test_key_only'].join('-');
   const loginUrl = 'https://auth.openai.com/oauth/authorize?state=test&code_challenge=test';
   const accounts = createProviders({
@@ -85,10 +88,17 @@ test('a fresh installation can use both provider connections without mixing cred
     async request(url, options) {
       assert.equal(url.origin, 'https://api.anthropic.com');
       assert.equal(options.headers['x-api-key'], mockKey);
-      if (url.pathname === '/v1/models') return Response.json({ data: [{ id: 'claude-sonnet-test' }] });
+      if (url.pathname === '/v1/models') return Response.json({ data: claudeModels.map(({ id, label }) => ({ id, display_name: label })) });
       assert.equal(url.pathname, '/v1/messages');
       if (claudeFailure) return new Response(null, claudeFailure);
-      assert.deepEqual(JSON.parse(options.body).messages, [
+      const { messages, model } = JSON.parse(options.body);
+      const prompt = messages.at(-1).content;
+      if (prompt === 'Use the selected Claude model' || prompt.startsWith('Root assigned') || prompt.startsWith('Act as Root. Integrate')) {
+        claudeOnlyCalls.push(model);
+        return Response.json({ content: [{ type: 'text', text: 'Claude-only reply' }] });
+      }
+      assert.equal(model, 'claude-sonnet-test');
+      assert.deepEqual(messages, [
         { role: 'user', content: 'Hello' },
         { role: 'assistant', content: 'Hi' },
         { role: 'user', content: 'Follow up' },
@@ -142,7 +152,7 @@ test('a fresh installation can use both provider connections without mixing cred
 
   assert.equal((await app('/api/connect/claude', { key: 'incorrect' })).status, 400);
   assert.equal((await app('/api/profiles/claude/connect', { key: mockKey })).status, 200);
-  assert.deepEqual((await status()).claude, { state: 'connected', model: 'claude-sonnet-test' });
+  assert.deepEqual((await status()).claude, { state: 'connected', model: 'claude-sonnet-test', models: claudeModels });
   const { profiles } = await (await app('/api/profiles')).json();
   assert.deepEqual(profiles.map(({ id, state }) => [id, state]), [
     ['chatgpt', 'connected'], ['claude', 'connected'],
@@ -178,6 +188,22 @@ test('a fresh installation can use both provider connections without mixing cred
   await app('/api/connect/claude', { key: mockKey });
   assert.equal((await app('/api/disconnect/chatgpt', {})).status, 200);
   assert.equal((await status()).claude.state, 'connected');
+
+  const dot = '/board/api/dots/claude-only/primary';
+  const initial = await (await app(dot)).json();
+  assert.equal(initial.dot.provider, 'claude');
+  assert.equal(initial.capabilities.send, true);
+  const selection = 'account:claude:' + selectedClaude;
+  const choices = await (await app(dot + '/settings')).json();
+  assert(choices.models.some(choice => choice.id === selection && choice.provider === 'claude'));
+  assert.equal((await app(dot + '/settings', { model: selection, effort: 'default' })).status, 200);
+  assert.equal((await (await app(dot + '/settings')).json()).model, selection);
+  const send = (text, team) => app(dot + '/messages', { client_id: randomUUID(), text, team });
+  assert.equal((await send('Use the selected Claude model')).status, 200);
+  assert.equal((await send('/team Verify a Claude-only team', [{ title: 'Reviewer', task: 'Check the reply.' }])).status, 200);
+  for (let i = 0; i < 50 && claudeOnlyCalls.length < 3; i++) await delay(15);
+  assert.deepEqual(claudeOnlyCalls, [selectedClaude, selectedClaude, selectedClaude]);
+
   assert.equal((await app('/api/disconnect/claude', {})).status, 200);
   assert.equal((await status()).claude.state, 'disconnected');
 });
@@ -724,7 +750,8 @@ test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile
     await rm(state, { recursive: true, force: true });
   });
 
-  const spec = { board: 'my-board', mode: 'claude-code' };
+  const spec = { board: 'my-board', agent: 'root-agent', provider: 'codex' };
+  const settings = { provider: 'claude-code', model: 'sonnet' };
   const loginSpec = { board: spec.board, mode: 'claude-code-login' };
   process.env.ANTHROPIC_API_KEY = 'test-only';
   const machineProfile = join(state, 'machine-profile');
@@ -734,7 +761,7 @@ test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile
   process.env.AGICONNECTOR_CLAUDE_BIN = join(state, 'not-installed.exe');
   assert.deepEqual(await terminal.claudeCodeStatus(spec.board), { state: 'missing' });
   await assert.rejects(terminal.start({ mode: 'claude-code-login' }), { status: 400 });
-  await assert.rejects(terminal.start(spec), { status: 424, message: /Install the official Claude Code CLI/ });
+  await assert.rejects(terminal.start(spec, settings), { status: 424, message: /Install the official Claude Code CLI/ });
   assert.equal(launches.length, 0);
 
   process.env.AGICONNECTOR_CLAUDE_BIN = process.execPath;
@@ -752,12 +779,12 @@ test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile
     }
   `);
   assert.deepEqual(await terminal.claudeCodeStatus(spec.board), { state: 'disconnected' });
-  const { session } = await terminal.start(spec);
-  assert.equal((await terminal.start(spec)).session, session);
+  const { session } = await terminal.start(spec, settings);
+  assert.equal((await terminal.start(spec, settings)).session, session);
   assert.equal(launches.length, 1);
   const [{ command, args, options }] = launches;
   assert.equal(command, await realpath(process.execPath));
-  assert.deepEqual(args, []);
+  assert.deepEqual(args, ['--model=sonnet']);
   assert.equal(options.cwd, join(state, 'workspaces', 'my-board'));
   assert(!Object.hasOwn(options.env, 'ANTHROPIC_API_KEY'));
   assert(!Object.hasOwn(options.env, 'CODEX_HOME'));

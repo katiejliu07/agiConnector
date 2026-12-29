@@ -197,7 +197,7 @@ export function createProviders({
   }
 
   const claudeStatus = () => claude
-    ? { state: 'connected', model: claude.model } : { state: 'disconnected' };
+    ? { state: 'connected', model: claude.model, models: claude.models } : { state: 'disconnected' };
 
   return {
     status(provider) {
@@ -253,7 +253,7 @@ export function createProviders({
       if (typeof key !== 'string' || !/^sk-ant-[A-Za-z0-9_-]{12,500}$/.test(key)) {
         throw requestError(400, 'Enter a Claude Console API key.');
       }
-      const response = await claudeRequest('/v1/models', key, { signal: AbortSignal.timeout(12000) });
+      const response = await claudeRequest('/v1/models?limit=1000', key, { signal: AbortSignal.timeout(12000) });
       if (response.status === 401 || response.status === 403) {
         throw requestError(422, 'Claude rejected that key. Check its workspace and permissions.');
       }
@@ -261,10 +261,11 @@ export function createProviders({
       const { data } = await response.json();
       const models = Array.isArray(data) ? data.filter(model =>
         typeof model?.id === 'string' && modelId.test(model.id) &&
-        model.lifecycle?.status !== 'retired' && model.lifecycle?.status !== 'deprecated') : [];
+        model.lifecycle?.status !== 'retired' && model.lifecycle?.status !== 'deprecated')
+        .map(({ id, display_name }) => ({ id, label: typeof display_name === 'string' ? display_name : id })) : [];
       const model = models.find(({ id }) => id.includes('-sonnet-')) ?? models[0];
       if (!model) throw requestError(422, 'This key has no available Claude models.');
-      claude = { key, model: model.id };
+      claude = { key, model: model.id, models };
     },
 
     disconnectClaude() {
@@ -300,7 +301,11 @@ export function createProviders({
       }
 
       if (!claude) throw requestError(409, 'Connect your Claude Console key first.');
-      const { key, model } = claude;
+      const { key } = claude;
+      const model = !options.model || options.model === 'default' ? claude.model : options.model;
+      if (!claude.models.some(choice => choice.id === model)) {
+        throw requestError(409, 'Choose a Claude model available to this account.');
+      }
       const input = messages.map(({ role, content }) => ({ role, content }));
       const pictures = messages.at(-1)?.images || [];
       if (pictures.length) {

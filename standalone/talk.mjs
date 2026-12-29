@@ -107,7 +107,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         : dot.id === 'primary' ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue)) : {};
       const answer = decision.objective ? await teams.run({
         board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers, routing: decision.routing,
-        rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
+        rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort, rootModel: dot.model,
         context, signal,
       }) : decision.reply ?? await ask(provider, context, signal, options);
       if (closed || controller.signal.aborted) throw Error('Turn stopped.');
@@ -241,8 +241,8 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         return { ...publicDot(dotFor(board, fresh)), mode: 'transcript' };
       } else if (action === 'settings') {
         const available = await profiles();
-        const option = (id, provider, label, account = null) => ({
-          id, provider, label, account, default_effort: 'default',
+        const option = (id, provider, label, account = null, model = 'default') => ({
+          id, provider, label, account, model, default_effort: 'default',
           efforts: (provider === 'codex' ? ['default', 'low', 'medium', 'high'] : ['default']).map(id => ({ id })),
         });
         const models = Object.entries(persona)
@@ -251,18 +251,29 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
           const provider = profile.provider === 'claude' ? 'claude' : 'codex';
           const service = profile.provider === 'claude' ? 'Claude' : 'ChatGPT';
           const label = (profile.name === service ? service : service + ' · ' + profile.name) + (profile.state === 'connected' ? '' : ' (signed out)');
-          models.push(option('account:' + profile.id, provider, label, profile.id));
+          const account = 'account:' + profile.id;
+          models.push(option(account, provider, label, profile.id));
+          if (provider === 'claude') {
+            for (const model of profile.models || []) {
+              models.push(option(account + ':' + model.id, provider, model.label + ' · ' + profile.name, profile.id, model.id));
+            }
+          }
         }
-        if (!body) return {
-          models, model: dot.account ? 'account:' + dot.account : dot.provider + '-default', effort: dot.effort,
-        };
+        const currentModel = dot.account ? 'account:' + dot.account + (dot.model === 'default' ? '' : ':' + dot.model)
+          : dot.provider + '-default';
+        if (!body) {
+          if (!models.some(choice => choice.id === currentModel)) {
+            models.push(option(currentModel, dot.provider, dot.model + ' (unavailable)', dot.account, dot.model));
+          }
+          return { models, model: currentModel, effort: dot.effort };
+        }
         const selected = models.find(model => model.id === body.model && model.efforts.some(level => level.id === body.effort));
         if (!selected) {
           throw requestError(400, 'Choose a model and supported effort.');
         }
         if (active.has(key(dot))) throw requestError(409, 'Wait for the Dot to finish before changing its provider.');
-        db.prepare("UPDATE dots SET provider=?, model='default', effort=?, account=? WHERE board=? AND id=?")
-          .run(selected.provider, body.effort, selected.account, board, id);
+        db.prepare('UPDATE dots SET provider=?, model=?, effort=?, account=? WHERE board=? AND id=?')
+          .run(selected.provider, selected.model, body.effort, selected.account, board, id);
       } else throw requestError(404, 'Dot action unavailable.');
       return publicDot(dotFor(board, id));
     },

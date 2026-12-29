@@ -54,7 +54,7 @@ export async function terminalRequest(path, data, signal, service = endpoint, ke
 }
 
 export function providerFor(agent) {
-  if (['codex', 'claude'].includes(agent.values?.agent_provider)) return agent.values.agent_provider;
+  if (['codex', 'claude', 'claude-code'].includes(agent.values?.agent_provider)) return agent.values.agent_provider;
   try {
     if (JSON.parse(localStorage.getItem('lambda.board.multiagent.routing'))?.prefer === 'claude') return 'claude';
   } catch {}
@@ -288,7 +288,8 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
     const mode = savedSettings ? ':saved-settings' : '';
     const data = { board, agent: agent.id, provider, ...reference };
     if (savedSettings) data.launchWithSettings = true;
-    return connect(board + ':' + agent.id + mode, name, '/sessions', data, focus, true, { provider, changeSpeed });
+    return connect(board + ':' + agent.id + ':' + provider + mode, name, '/sessions', data, focus, true,
+      provider === 'claude-code' ? false : { provider, changeSpeed });
   }
 
   function signIn(provider, name) {

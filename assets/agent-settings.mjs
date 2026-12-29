@@ -1,13 +1,15 @@
 import { routingDefaults } from './multiagent-defaults.mjs';
 import { workerPath, workerRequest } from './worker-api.mjs';
 import { isManagedWorker } from './worker-tree.mjs';
-import { loadProfiles, profileLabel } from './local-accounts.mjs';
+import { loadClaudeCodeStatus, loadProfiles, profileLabel } from './local-accounts.mjs';
 import { providerFor } from './terminal-connection.mjs';
 
 const models = {
   codex: [['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.1-sol', 'GPT-6.1 Sol']],
-  claude: [['claude-opus-5-5', 'Claude Opus 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5']]
+  claude: [['claude-opus-5-5', 'Claude Opus 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5']],
+  'claude-code': [['sonnet', 'Claude Sonnet'], ['opus', 'Claude Opus'], ['haiku', 'Claude Haiku']],
 };
+const providerLabels = { codex: 'ChatGPT', claude: 'Claude API', 'claude-code': 'Claude Code' };
 
 export function createAgentSettings({ boardId, onApply, onOpenTerminal, request = workerRequest,
   editable = true, local = false, canOpenTerminal = () => true }) {
@@ -17,6 +19,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
   dialog.innerHTML = `<form class="agent-settings-form">
     <header><div><p class="agent-settings-provider"></p><h2 id="agent-settings-title">Agent settings</h2></div><button type="button" data-close aria-label="Close agent settings">×</button></header>
     <p class="agent-settings-current" aria-live="polite"></p>
+    <label class="agent-provider-field" hidden>Provider<select name="provider"></select></label>
     <label class="agent-account-field" hidden>Account<select name="accountId"></select></label>
     <label>Model<select name="model" required></select></label>
     <label>Effort<select name="reasoning_effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high (xhigh)</option><option value="max">Maximum</option></select></label>
@@ -29,6 +32,8 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
   const feedback = dialog.querySelector('[role="status"]');
   const effect = dialog.querySelector('.agent-settings-effect');
   const current = dialog.querySelector('.agent-settings-current');
+  const providerField = form.elements.provider;
+  const accountField = form.elements.accountId;
   const save = form.querySelector('[type="submit"]');
   const terminal = form.querySelector('[data-terminal]');
   const launch = form.querySelector('[data-terminal-settings]');
@@ -50,7 +55,9 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     }
     if (!state.managed) {
       if (local) {
-        current.textContent = 'Save your changes, then choose Open with saved settings.';
+        current.textContent = state.profiles && !providerReady(state, state.provider)
+          ? 'Connect ' + providerLabels[state.provider] + ' in Board Accounts.'
+          : 'Save your changes, then choose Open with saved settings.';
         return;
       }
       current.textContent = state.provider === 'codex' ? 'Save your changes, then choose Open with saved settings.' :
@@ -102,10 +109,59 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     form.elements.reasoning_effort.value = settings.reasoning_effort || 'xhigh';
     form.elements.speed.value = settings.speed || 'normal';
   }
+
+  function matchingProfiles(state, provider) {
+    return (state.profiles || []).filter(profile => profile.provider === (provider === 'codex' ? 'chatgpt' : 'claude'));
+  }
+
+  function providerReady(state, provider) {
+    return provider === 'claude-code' ? state.claudeCode === 'connected'
+      : matchingProfiles(state, provider).some(profile => profile.state === 'connected');
+  }
+
+  function showModels(state, model = 'default') {
+    let choices = models[state.provider];
+    if (state.provider === 'claude') {
+      const profiles = matchingProfiles(state, state.provider);
+      const selected = accountField.value ? profiles.find(profile => profile.id === accountField.value)
+        : profiles.find(profile => profile.state === 'connected');
+      choices = (selected?.models || []).map(({ id, label }) => [id, label]);
+    }
+    const options = form.elements.model;
+    options.replaceChildren(new Option('Account default', 'default'), ...choices.map(([id, label]) => new Option(label, id)));
+    if (![...options.options].some(option => option.value === model)) options.add(new Option(model + ' (unavailable)', model));
+    options.value = model;
+  }
+
+  function showLocalProvider(state, settings = {}) {
+    providerField.value = state.provider;
+    dialog.querySelector('.agent-settings-provider').textContent = state.provider === 'codex' ? 'Codex'
+      : state.provider === 'claude' ? 'Claude' : 'Claude Code';
+    accountField.closest('label').hidden = state.provider === 'claude-code';
+    accountField.replaceChildren(new Option('Default connected account', ''));
+    if (state.provider !== 'claude-code') {
+      for (const profile of matchingProfiles(state, state.provider)) {
+        if (profile.state === 'connected' || profile.id === settings.accountId) {
+          accountField.add(new Option(profileLabel(profile) + (profile.state === 'connected' ? '' : ' (signed out)'), profile.id));
+        }
+      }
+    }
+    accountField.value = settings.accountId || '';
+    form.elements.model.closest('label').hidden = false;
+    form.elements.reasoning_effort.closest('label').hidden = dialog.querySelector('.agent-speed-field').hidden = state.provider !== 'codex';
+    showModels(state, settings.model);
+    describeCurrent(state);
+  }
   function close() { clearTimeout(active?.timer); active?.controller.abort(); active = undefined; dialog.close(); }
   dialog.querySelector('[data-close]').addEventListener('click', close);
   dialog.addEventListener('close', () => { if (!dialog.open) close(); });
   form.addEventListener('input', () => { dirty = true; launch.disabled = true; feedback.textContent = ''; });
+  providerField.addEventListener('change', () => {
+    if (!active || !isCurrent(active)) return;
+    active.provider = providerField.value;
+    showLocalProvider(active);
+  });
+  accountField.addEventListener('change', () => { if (active && isCurrent(active)) showModels(active); });
   terminal.addEventListener('click', () => {
     const agent = active?.agent;
     if (!agent || !canOpenTerminal(agent)) return;
@@ -157,7 +213,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       onApply(state.agent.id, { agent_provider: state.provider, agent_requested_model: saved.model, agent_requested_effort: saved.reasoning_effort, agent_requested_speed: saved.speed });
       describeCurrent(state, result.worker);
       dirty = false;
-      feedback.textContent = result.effective === 'next_turn' ? 'Saved for this agent’s next managed turn.' : 'Saved for this agent’s next native session.';
+      feedback.textContent = result.effective === 'next_turn' ? 'Saved for this agent’s next managed turn.' : 'Saved for this agent’s next terminal session.';
     } catch (error) {
       if (isCurrent(state)) feedback.textContent = error.message;
     } finally {
@@ -177,6 +233,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       const state = { agent, provider, managed, board, path: path + '/settings', controller: new AbortController() };
       active = state; dirty = false; save.disabled = false; feedback.textContent = '';
       const report = local && managed;
+      const localControls = local && editable && !managed;
       terminal.disabled = !canOpenTerminal(agent);
       terminal.textContent = report ? 'Open worker report' : 'Open terminal';
       save.hidden = !editable || report;
@@ -184,12 +241,13 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       launch.disabled = false;
       dialog.querySelector('h2').textContent = agent.title || 'Agent settings';
       dialog.querySelector('.agent-settings-provider').textContent = provider === 'claude' ? (local ? 'Claude' : 'Claude Code') : 'Codex';
-      const accountField = form.querySelector('.agent-account-field');
-      accountField.hidden = !local || managed;
-      form.elements.accountId.replaceChildren(new Option('Default connected account', ''));
-      const modelFields = local && provider === 'claude';
-      form.elements.model.closest('label').hidden = report || modelFields;
-      form.elements.reasoning_effort.closest('label').hidden = report || modelFields;
+      providerField.closest('label').hidden = !localControls;
+      providerField.disabled = localControls;
+      providerField.replaceChildren(...Object.entries(providerLabels).map(([id, label]) => new Option(label, id)));
+      accountField.closest('label').hidden = !localControls;
+      accountField.replaceChildren(new Option('Default connected account', ''));
+      form.elements.model.closest('label').hidden = report;
+      form.elements.reasoning_effort.closest('label').hidden = report || (local && provider !== 'codex');
       dialog.querySelector('.agent-speed-field').hidden = report || provider !== 'codex';
       effect.textContent = report ? 'This worker reports to Root. Open its report to see the assignment and result.' :
         managed ? 'Changes apply on the next managed turn. Current work keeps running.' : 'Saved settings apply when you open a new session.';
@@ -197,6 +255,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       form.elements.model.replaceChildren(new Option('Account default', 'default'),
         ...models[provider].map(([value, name]) => new Option(name, value)));
       fill({ model: agent.values?.agent_requested_model || agent.values?.agent_model || routingDefaults[provider + '_model'] || models[provider][0][0], reasoning_effort: agent.values?.agent_requested_effort || agent.values?.agent_effort || routingDefaults.reasoning_effort || 'xhigh', speed: agent.values?.agent_requested_speed || agent.values?.agent_speed || 'normal' });
+      if (localControls) showLocalProvider(state);
       if (!editable) {
         const { agent_model, agent_effort, agent_speed } = agent.values || {};
         const reported = [
@@ -217,28 +276,41 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       }
       if (!dialog.open) dialog.showModal();
       if (!editable) return;
+      const loadingFields = localControls ? [providerField, accountField, form.elements.model,
+        form.elements.reasoning_effort, form.elements.speed] : [];
+      for (const field of loadingFields) field.disabled = true;
       try {
-        if (local && !managed) save.disabled = true;
-        const [result, profiles] = await Promise.all([
+        if (localControls) save.disabled = launch.disabled = true;
+        const [result, profiles, native] = await Promise.all([
           request(managed ? path : state.path, { signal: state.controller.signal }),
-          local && !managed ? loadProfiles() : [],
+          localControls ? loadProfiles() : [],
+          localControls ? loadClaudeCodeStatus(board, state.controller.signal).catch(() => null) : null,
         ]);
         if (!isCurrent(state)) return;
         describeCurrent(state, result.worker);
         const settings = result.settings || result.worker;
         if (settings && !dirty && !report) {
           fill(settings);
-          if (local) {
-            const matching = profiles.filter(profile => profile.provider === (provider === 'codex' ? 'chatgpt' : 'claude') &&
-              (profile.state === 'connected' || profile.id === settings.accountId));
-            for (const profile of matching) form.elements.accountId.add(new Option(profileLabel(profile) + (profile.state === 'connected' ? '' : ' (signed out)'), profile.id));
-            form.elements.accountId.value = settings.accountId || '';
+          if (localControls) {
+            state.profiles = profiles;
+            state.claudeCode = native?.state;
+            const savedProvider = settings.provider || agent.values?.agent_provider;
+            const preferred = [provider, ...Object.keys(providerLabels)].find(value => providerReady(state, value));
+            state.provider = savedProvider || preferred || provider;
+            const sameProvider = state.provider === provider;
+            showLocalProvider(state, {
+              accountId: (savedProvider || sameProvider) ? settings.accountId : '',
+              model: (settings.provider || (sameProvider && provider === 'codex')) ? settings.model : 'default',
+            });
+            dirty = !savedProvider && !sameProvider;
+            launch.disabled = dirty;
           }
         }
         save.disabled = false;
       } catch (error) {
         if (isCurrent(state)) feedback.textContent = 'Saved settings could not be loaded. ' + error.message;
       } finally {
+        if (isCurrent(state)) for (const field of loadingFields) field.disabled = false;
         if (managed && isCurrent(state)) state.timer = setTimeout(() => refreshCurrent(state), 1500);
       }
     }

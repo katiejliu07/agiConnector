@@ -145,10 +145,10 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
       return { reply: routingOnly ? undefined : reply };
     },
 
-    async run({ board, objective, supplied, totalWorkers, routing = [], rootProvider, rootAccount, rootEffort, context, signal }) {
+    async run({ board, objective, supplied, totalWorkers, routing = [], rootProvider, rootAccount, rootEffort, rootModel, context, signal }) {
       const root = await resolveAccount(rootProvider, rootAccount);
       const latest = context.at(-1);
-      const rootOptions = { accountId: root.id, effort: rootEffort, waitForAccount: true };
+      const rootOptions = { accountId: root.id, model: rootModel, effort: rootEffort, waitForAccount: true };
       const askRoot = content => ask(rootProvider, [...context.slice(0, -1), { ...latest, content }], signal, rootOptions);
       const planningInput = [
         'Act as Root, planning a team of independent text-analysis workers.',
@@ -227,7 +227,7 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
             const recentImages = thread.slice().reverse().flatMap(message => message.images || []);
             const images = [...new Map(recentImages.map(image => [image.path, image])).values()].slice(0, 4);
             return [...thread.slice(0, -1), { ...latest, content: prompt, images }];
-          }, signal, { accountId: worker.account, waitForAccount: true });
+          }, signal, worker.account === root.id ? rootOptions : { accountId: worker.account, waitForAccount: true });
           signal.throwIfAborted();
           update('done', reply.slice(0, 100000));
         } catch (error) {
