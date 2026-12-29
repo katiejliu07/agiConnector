@@ -19,7 +19,7 @@ In the browser, open **Boards → Multiagent settings → Accounts**. Connect th
 
 You can keep ChatGPT and Claude connected in the same local installation. Dots and team workers can reuse a connected profile without signing in again. To use both providers in one team, name their connected profiles in your Talk request. Each request uses the credentials of its selected profile. Your GitHub login controls access to the repository and is separate from these AI connections.
 
-Open **Root agent** on the Dashboard to choose **ChatGPT**, **Claude API**, or **Claude Code** for its terminal. Choose a model, save, and select **Open with saved settings**. Claude API lists the models from your selected API account. Claude Code uses the Board’s subscription sign-in and accepts its model aliases. The main Dot’s **Model and effort** menu selects the API account and model for Talk and team runs. A Claude API connection can run those workflows on its own.
+Open an agent’s settings on the Dashboard to choose **ChatGPT**, **Claude API**, or **Claude Code** for its terminal. Choose a model, save, and select **Open with saved settings**. Claude API lists the models from your selected API account. Claude Code uses the Board’s subscription sign-in and accepts its model aliases. Every Dot has its own **Model and effort** selection for ChatGPT or Claude API. The main Dot’s selection is also used by Root to plan and summarize teams.
 
 The commands below manage the original ChatGPT and Claude profiles from a second terminal.
 
@@ -46,7 +46,7 @@ Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disco
 ## Run a local team
 
 1. Ask Dot in the main **Talk** conversation in plain English. For example, “Have one worker check the ingestion plan and another review the physics checks for our fusion dataset.” Dot uses the conversation to pick up follow-ups and can also delegate clearly scoped work that benefits from parallel analysis.
-2. Attach files to your message to include them in the run. Workers use Root’s account by default. To assign another connected profile, say so in your request. For example, “Use Research Claude to review the physics checks, and use Root’s account to review the ingestion plan.”
+2. Attach files to your message to include them in the run. Workers inherit Root’s account and model unless you specify a different connected account or model. For example, “Use Research Claude with Claude Sonnet to review the physics checks, and use ChatGPT with GPT-6.2 Astra to review the ingestion plan.” A worker assigned to another account uses that account’s default model if you omit a model. The Dashboard records the account and model used for each assignment.
 3. Open **Dashboard** to see workers linked to Root. Open a worker’s report to see its assignment and findings. Root posts the combined result in Talk. **Stop** in Talk cancels the run.
 
 Root chooses the number of workers needed for the task. AGI Connector has no fixed limit on team size or concurrent AI requests. Providers can still rate-limit a burst of requests, and a large team can use more of your machine’s resources. Worker reports show provider errors alongside successful findings.

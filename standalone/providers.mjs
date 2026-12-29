@@ -278,6 +278,8 @@ export function createProviders({
           throw requestError(409, 'Connect your ChatGPT account first.');
         }
         const flags = await supportedExecFlags();
+        const model = options.model && options.model !== 'default' ? options.model : undefined;
+        if (model && !flags.has('--model')) throw requestError(502, 'Update Codex to run with a selected ChatGPT model.');
         const optional = ['--ignore-user-config', '--ignore-rules', '--ephemeral', '--no-subagents', '--json']
           .filter(flag => flags.has(flag));
         const mcp = flags.has('--ignore-user-config') ? [] : await legacyMcpOverrides(runCodex, signal);
@@ -290,7 +292,7 @@ export function createProviders({
         const result = await runCodex([
           ...codexChatConfig, ...mcp, ...effort,
           '--ask-for-approval', 'never', 'exec', '--sandbox', 'read-only', '--skip-git-repo-check',
-          ...optional, ...pictures, '-',
+          ...(model ? ['--model=' + model] : []), ...optional, ...pictures, '-',
         ], {
           input: chatPrompt(messages, options.instructions), signal, timeout: 180000,
           captureReply: flags.has('--output-last-message'),

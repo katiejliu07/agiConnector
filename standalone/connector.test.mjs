@@ -17,7 +17,7 @@ import { createTerminals } from './terminal.mjs';
 
 const basicExecHelp = [
   '  -s, --sandbox <MODE>', '      --skip-git-repo-check', '      --ephemeral',
-  '      --json', '  -o, --output-last-message <FILE>',
+  '      --json', '  -o, --output-last-message <FILE>', '  -m, --model <MODEL>',
 ].join('\n');
 
 test('the gateway serves and protects the original Board workspace backend', async t => {
@@ -80,7 +80,8 @@ test('a fresh installation can use both provider connections without mixing cred
       assert(args.includes('--ignore-user-config'));
       assert(!args.includes('--web-search'));
       if (options.input.includes('Check limit')) return { error: { code: 1 }, stderr: 'usage limit reached' };
-      assert(options.input.includes('Hello'));
+      if (options.input.includes('Check the Codex model')) assert(args.includes('--model=gpt-6.2-astra'));
+      else assert(options.input.includes('Hello'));
       return { error: null, stdout: JSON.stringify({
         type: 'item.completed', item: { type: 'agent_message', text: 'ChatGPT reply' },
       }) };
@@ -169,6 +170,22 @@ test('a fresh installation can use both provider connections without mixing cred
   ]);
   assert.equal((await app('/api/chat', { ...prompt, accountId: 'claude' })).status, 400);
   assert.equal((await app('/api/chat', { ...claudePrompt, accountId: 'chatgpt' })).status, 400);
+
+  const dotBoard = '/board/api/dots/model-choices';
+  const created = await (await app(dotBoard + '/create', { provider: 'codex' })).json();
+  const codexDot = dotBoard + '/' + created.id;
+  const codexChoice = 'account:chatgpt:gpt-6.2-astra';
+  const codexSettings = await (await app(codexDot + '/settings')).json();
+  assert(codexSettings.models.some(model => model.id === codexChoice));
+  assert.equal((await app(codexDot + '/settings', { model: codexChoice, effort: 'medium' })).status, 200);
+  assert.equal((await (await app(codexDot + '/settings')).json()).model, codexChoice);
+  assert.equal((await app(codexDot + '/messages', { client_id: randomUUID(), text: 'Check the Codex model' })).status, 200);
+  let codexReply;
+  for (let i = 0; i < 50 && !codexReply; i++) {
+    codexReply = (await (await app(codexDot)).json()).messages.find(message => message.role === 'assistant');
+    if (!codexReply) await delay(15);
+  }
+  assert.equal(codexReply?.text, 'ChatGPT reply');
   for (const [statusCode, expected, guidance] of [
     [429, 429, /after 15 seconds/], [529, 503, /temporarily unavailable/], [403, 403, /workspace access/],
   ]) {
@@ -315,20 +332,21 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   const calls = [];
   const barrier = Promise.withResolvers();
   const activeWorkers = new Set();
-  const mixedRequest = 'Start two workers. Use Second Claude for physics and Root’s account for ingestion.';
+  const mixedRequest = 'Start two workers. Use Second Claude on Claude Sonnet for physics and GPT-6.2 Sol on Root’s account for ingestion.';
   const providerClient = ({ state: directory }, defaults = false) => {
     let signedIn = defaults;
     let claudeKey;
     return {
       async status(provider) {
-        return { state: (provider === 'chatgpt' ? signedIn : claudeKey) ? 'connected' : 'disconnected' };
+        return { state: (provider === 'chatgpt' ? signedIn : claudeKey) ? 'connected' : 'disconnected',
+          ...(provider === 'claude' && claudeKey && { models: [{ id: 'claude-sonnet-fixture', label: 'Claude Sonnet' }] }) };
       },
       connectChatgpt() { signedIn = true; },
       async connectClaude(key) { claudeKey = key; },
       disconnectClaude() { claudeKey = undefined; },
-      async chat(provider, messages, signal, { accountId, instructions }) {
+      async chat(provider, messages, signal, { accountId, instructions, model }) {
         const prompt = messages.at(-1).content;
-        calls.push({ provider, accountId, directory, prompt });
+        calls.push({ provider, accountId, directory, prompt, model });
         if (instructions) {
           assert.equal(accountId, root);
           if (prompt === 'Set up workers under Root\n\n[Files attached]') return 'null';
@@ -339,10 +357,12 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
           if (prompt === mixedRequest) {
             assert(instructions.includes(claudeB));
             assert(!instructions.includes(claudeA));
+            assert(instructions.includes('claude-sonnet-fixture'));
+            assert(instructions.includes('gpt-6.2-sol'));
             const ticket = /"ticket":"([a-f0-9]{32})"/.exec(instructions)[1];
             return JSON.stringify({ ticket, action: 'run_team', objective: 'Review with both providers', workers: [
-              { title: 'Physics', task: 'Check the physical units.', accountId: claudeB },
-              { title: 'Ingestion', task: 'Review the ingestion plan.' },
+              { title: 'Physics', task: 'Check the physical units.', accountId: claudeB, model: 'claude-sonnet-fixture' },
+              { title: 'Ingestion', task: 'Review the ingestion plan.', model: 'gpt-6.2-sol' },
             ] });
           }
           if (prompt === 'It should be for a project that analyzes large fusion datasets') {
@@ -487,9 +507,12 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
 
   await call(talk + '/messages', { client_id: randomUUID(), text: mixedRequest });
   const mixed = await until(() => call(board), value => value.runs.length === 3 && value.runs[0].workers.every(worker => worker.status === 'done'));
-  assert.deepEqual(mixed.runs[0].workers.map(({ provider, account }) => [provider, account]), [
-    ['claude', 'Second Claude'], ['codex', 'Team ChatGPT'],
+  assert.deepEqual(mixed.runs[0].workers.map(({ provider, account, model }) => [provider, account, model]), [
+    ['claude', 'Second Claude', 'claude-sonnet-fixture'], ['codex', 'Team ChatGPT', 'gpt-6.2-sol'],
   ]);
+  const mixedCalls = calls.filter(call => call.prompt.startsWith('Root assigned') && call.prompt.includes('Overall goal: Review with both providers'));
+  assert.equal(mixedCalls.find(call => call.prompt.includes('Role: Physics\n')).model, 'claude-sonnet-fixture');
+  assert.equal(mixedCalls.find(call => call.prompt.includes('Role: Ingestion\n')).model, 'gpt-6.2-sol');
   await until(() => call(talk), value => value.messages.length === messageCount + 8);
 
   const plan = { client_id: randomUUID(), text: '/team Explore the plan' };

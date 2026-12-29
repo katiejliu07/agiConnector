@@ -2,10 +2,11 @@ import { routingDefaults } from './multiagent-defaults.mjs';
 import { workerPath, workerRequest } from './worker-api.mjs';
 import { isManagedWorker } from './worker-tree.mjs';
 import { loadClaudeCodeStatus, loadProfiles, profileLabel } from './local-accounts.mjs';
+import { codexModels, profileModels } from './local-models.mjs';
 import { providerFor } from './terminal-connection.mjs';
 
 const models = {
-  codex: [['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.1-sol', 'GPT-6.1 Sol']],
+  codex: codexModels.map(({ id, label }) => [id, label]),
   claude: [['claude-opus-5-5', 'Claude Opus 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5']],
   'claude-code': [['sonnet', 'Claude Sonnet'], ['opus', 'Claude Opus'], ['haiku', 'Claude Haiku']],
 };
@@ -50,7 +51,8 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     resume.hidden = !state.managed || state.worker?.resumable !== true;
     resume.disabled = !!(state.saving || state.resuming);
     if (state.managed && local) {
-      current.textContent = state.worker ? [state.worker.status, state.worker.account].filter(Boolean).join(' · ') : 'Loading worker…';
+      current.textContent = state.worker ? [state.worker.status, state.worker.account, state.worker.model === 'default'
+        ? 'Account default' : state.worker.model].filter(Boolean).join(' · ') : 'Loading worker…';
       return;
     }
     if (!state.managed) {
@@ -125,7 +127,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       const profiles = matchingProfiles(state, state.provider);
       const selected = accountField.value ? profiles.find(profile => profile.id === accountField.value)
         : profiles.find(profile => profile.state === 'connected');
-      choices = (selected?.models || []).map(({ id, label }) => [id, label]);
+      choices = profileModels(selected).map(({ id, label }) => [id, label]);
     }
     const options = form.elements.model;
     options.replaceChildren(new Option('Account default', 'default'), ...choices.map(([id, label]) => new Option(label, id)));

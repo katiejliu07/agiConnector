@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { profileModels } from '../assets/local-models.mjs';
 import { requestError } from './providers.mjs';
 import { teamGoal } from './teams.mjs';
 
@@ -106,7 +107,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
         : dot.id === 'primary' ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue)) : {};
       const answer = decision.objective ? await teams.run({
-        board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers, routing: decision.routing,
+        board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers, choices: decision.choices,
         rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort, rootModel: dot.model,
         context, signal,
       }) : decision.reply ?? await ask(provider, context, signal, options);
@@ -253,10 +254,8 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
           const label = (profile.name === service ? service : service + ' · ' + profile.name) + (profile.state === 'connected' ? '' : ' (signed out)');
           const account = 'account:' + profile.id;
           models.push(option(account, provider, label, profile.id));
-          if (provider === 'claude') {
-            for (const model of profile.models || []) {
-              models.push(option(account + ':' + model.id, provider, model.label + ' · ' + profile.name, profile.id, model.id));
-            }
+          if (profile.state === 'connected') for (const model of profileModels(profile)) {
+            models.push(option(account + ':' + model.id, provider, model.label + ' · ' + profile.name, profile.id, model.id));
           }
         }
         const currentModel = dot.account ? 'account:' + dot.account + (dot.model === 'default' ? '' : ':' + dot.model)
