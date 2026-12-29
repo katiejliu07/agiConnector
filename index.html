@@ -751,6 +751,16 @@
 
   <div id="toast" class="toast" hidden><span id="toast-text" role="status"></span></div>
   <noscript><p class="noscript">Enable JavaScript to use Board.</p></noscript>
+  <dialog id="terminal-context-dialog" aria-labelledby="terminal-context-title">
+    <h2 id="terminal-context-title">Board context</h2>
+    <p id="terminal-context-help">Review and copy this context. Paste it when Root is ready for a prompt.</p>
+    <textarea id="terminal-context-draft" aria-label="Board context draft" aria-describedby="terminal-context-help" spellcheck="false" rows="12"></textarea>
+    <p id="terminal-context-status" role="status"></p>
+    <form method="dialog" class="form-actions">
+      <button class="button secondary" type="submit">Close</button>
+      <button class="button primary" id="terminal-context-copy" type="button" autofocus>Copy context</button>
+    </form>
+  </dialog>
   <dialog id="controller-dialog" class="controller-dialog" aria-labelledby="controller-title">
     <header>
       <h2 id="controller-title">Connect a terminal</h2>

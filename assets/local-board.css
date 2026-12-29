@@ -33,6 +33,10 @@
   box-shadow: var(--glass-shadow);
 }
 .terminal-session-status[data-terminal-error] { white-space: normal; overflow-wrap: anywhere; }
+#terminal-context-dialog { width: min(620px, calc(100vw - 24px)); }
+#terminal-context-help { margin: 8px 0 12px; }
+#terminal-context-draft { width: 100%; max-height: 50dvh; resize: vertical; }
+#terminal-context-status { min-height: 1.5em; }
 @media (max-width: 800px) {
   body:has(#terminal-tab[aria-selected="true"]) .view-tabs {
     top: calc(var(--dock-inset) + var(--chrome-size) + 5px);

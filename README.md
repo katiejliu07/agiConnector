@@ -58,6 +58,7 @@ The same `npm start` process runs these teams. Workers analyze the goal and atta
 - **Dashboard** supports local boards, drawing, search, and workspace persistence.
 - **Talk** supports provider replies, Dot creation and forks, settings, stopping active replies, file attachments, and People chat between local browser tabs. The backend sends pasted text and supported image attachments to the selected provider. Code blocks can run on request in the Board's isolated browser runner.
 - **Terminal** opens a native shell on the computer running AGI Connector. Select **Local shell** to return to it after opening an agent terminal. The local shell uses the Board’s local session and works before you connect an AI account.
+- **Continue in Root terminal** in Talk opens the Board’s Root terminal with its saved provider and workspace. **Copy context** gives you a snapshot of the current conversation’s recent messages and the Dashboard’s agent roster to paste when Root is ready for a prompt. You can review and edit the draft before copying. Team runs continue in the Board.
 - **Routing and Practices** save configuration in the local backend. Hosted features such as Keep Working, shared boards, remote device pairing, and hosted plugins require their corresponding Board services. Web Preview is off.
 
 ## Use the API

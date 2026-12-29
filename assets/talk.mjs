@@ -17,6 +17,7 @@ const glyphs = {
   dot: '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M18.6 15.6a7.5 7.5 0 1 0-3 3"/><circle cx="19" cy="18.5" r="1.15" fill="currentColor" stroke="none"/>',
   attach: '<path d="m8 12 5.4-5.4a3 3 0 0 1 4.2 4.2l-7.4 7.4a4.5 4.5 0 0 1-6.4-6.4L12.2 3"/>',
   microphone: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21m-3 0h6"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>',
   keepWorking: '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path class="talk-keep-check" d="m7.5 12 3 3 6-6"/>',
@@ -120,7 +121,11 @@ function timeOf(created) {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function initTalk({ boardId, onError, workflow = () => '', publishPreview, webDevEnabled, transport, peopleTransport, accountUsageTransport, storageScope, dotTransport, singleDot = false, voiceEnabled = true, prepareBoard }) {
+function visibleMessageText(message) {
+  return message.role === 'user' ? withoutWebDevContext(withoutTaskAcknowledgment(message.text)) : message.text;
+}
+
+export function initTalk({ boardId, onError, workflow = () => '', publishPreview, webDevEnabled, transport, peopleTransport, accountUsageTransport, storageScope, dotTransport, singleDot = false, voiceEnabled = true, prepareBoard, openRootWithContext }) {
   const root = document.getElementById('talk-view');
   if (!root) return { setBoard() {}, refresh() {}, dispose() {} };
   const conversationRequest = transport || primaryConversationRequest;
@@ -221,6 +226,24 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   const accountUsage = talkAccountUsage(accountUsageTransport);
   const composeActions = element('div', 'talk-compose-actions');
   if (voiceButton) composeActions.append(voiceButton);
+  const handoff = openRootWithContext && button('Continue in Root terminal', 'terminal', 'talk-icon-button');
+  if (handoff) {
+    handoff.setAttribute('aria-haspopup', 'dialog');
+    composeActions.append(handoff);
+    listen(handoff, 'click', () => {
+      const owner = state;
+      if (!owner || owner.id !== boardId()) return;
+      const messages = messagesFor(owner)
+        .filter(message => !message.local && ['user', 'assistant'].includes(message.role))
+        .slice(-12)
+        .map(message => ({
+          author: message.role === 'user' ? 'You' : owner.name,
+          text: visibleMessageText(message),
+          files: (message.attachments || []).map(file => file.name).filter(Boolean),
+        }));
+      openRootWithContext({ boardId: owner.id, name: owner.name, messages });
+    });
+  }
   composeActions.append(workToggle, accountUsage.strip, stop, send);
   controls.append(attach, picker, help, composeActions, accountUsage.details);
   const dropTarget = element('div', 'talk-drop-target', 'Drop files to attach');
@@ -574,6 +597,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     stop.disabled = status === 'stopping' || Boolean(state?.stopPending || state?.workPending);
     renderWorkStatus();
     files.disabled = !state || !state.fetched && !rows.size;
+    if (handoff) handoff.disabled = !state;
     attach.disabled = !state || state.capabilities.files === false;
     attach.title = state?.capabilities.files === false ? 'Attachments are currently unavailable' : 'Attach files';
     const message = state?.connection || state?.draftError || state?.capabilities.reason || '';
@@ -718,7 +742,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     }
     const richMessage = message.role !== 'user' && Boolean(rich);
     const attached = message.attachments || [];
-    const text = message.role === 'user' ? withoutWebDevContext(withoutTaskAcknowledgment(message.text)) : message.text;
+    const text = visibleMessageText(message);
     const bodyKey = JSON.stringify([text, attached, richMessage, Boolean(artifacts)]);
     if (row.bodyKey !== bodyKey && selectedInside(row.body)) {
       renderDeferred = true;

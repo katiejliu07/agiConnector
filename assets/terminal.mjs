@@ -1,5 +1,5 @@
 import { agentMinimap } from './agent-minimap.mjs';
-import { isAgent } from './model.mjs';
+import { isAgent, rootAgentId } from './model.mjs';
 import { workspaceModeTabs } from './workspace-ui.mjs';
 import { terminalConnection } from './terminal-connection.mjs';
 
@@ -11,6 +11,9 @@ const terminal = document.getElementById('terminal-view');
 const devices = document.getElementById('devices-view');
 const devicesButton = document.getElementById('open-devices');
 const grid = document.getElementById('terminal-panes');
+const contextDialog = document.getElementById('terminal-context-dialog');
+const contextDraft = document.getElementById('terminal-context-draft');
+const contextStatus = document.getElementById('terminal-context-status');
 const layouts = {
   single: [1, 1, 'Full screen'], columns: [2, 1, 'Left / right'], rows: [1, 2, 'Top / bottom'],
   three: [3, 1, 'Three columns'], four: [2, 2, 'Four panes'], six: [3, 2, 'Six panes']
@@ -66,6 +69,7 @@ export function setTerminalBoard(board, key, frame, canClose) {
     return;
   }
   const changed = boardId !== key;
+  if (changed && contextDialog.open) contextDialog.close();
   const agents = new Set(board.items.filter(isAgent).map(item => item.id));
   boardItems = board.items;
   boardModel = board;
@@ -144,6 +148,48 @@ export function showAgentTerminal(agentId, savedSettings = false) {
   if (tab && tab.getAttribute('aria-selected') !== 'true') openView(tab, agentId);
   return panes[0]?.choose(agentId, true, savedSettings);
 }
+
+export function showRootTerminalWithContext(conversation) {
+  if (conversation.boardId !== boardId || !boardItems.some(item => item.id === rootAgentId)) return;
+  const agents = new Map(boardItems.filter(isAgent).map(agent => [agent.id, agent]));
+  const roster = [...agents.values()].map(agent => {
+    const values = agent.values || {};
+    const parent = agents.get(values.agent_parent);
+    const details = [values.agent_model || values.agent_requested_model, values.agent_status,
+      parent && 'reports to ' + parent.title].filter(Boolean);
+    return '- ' + agent.title + (details.length ? ' (' + details.join(', ') + ')' : '');
+  });
+  const messages = conversation.messages.map(({ author, text, files }) => {
+    const message = (text || '').replace(/\r\n?/g, '\n').trim();
+    const excerpt = message.length > 1400 ? message.slice(0, 1400) + '… [excerpt]' : message;
+    const lines = [excerpt, files.length && 'Attachments: ' + files.join(', ')].filter(Boolean).join('\n');
+    return author + ':\n' + lines.split('\n').map(line => '> ' + line).join('\n');
+  });
+  // Keep copied context as plain text. A visible transcript can contain terminal control codes.
+  contextDraft.value = [`Board: ${boardModel.name}`, 'Dashboard agents\n' + roster.join('\n'),
+    `Recent Talk with ${conversation.name}\n\n` + (messages.join('\n\n') || 'No messages yet.')]
+    .join('\n\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ' ');
+  contextStatus.textContent = '';
+  void showAgentTerminal(rootAgentId);
+  contextDialog.showModal();
+}
+
+document.getElementById('terminal-context-copy').addEventListener('click', async () => {
+  const draft = contextDraft.value;
+  try {
+    await navigator.clipboard.writeText(draft);
+    if (contextDialog.open && draft === contextDraft.value) contextStatus.textContent = 'Context copied.';
+  } catch {
+    if (!contextDialog.open || draft !== contextDraft.value) return;
+    contextDraft.focus();
+    contextDraft.select();
+    contextStatus.textContent = 'Use your copy shortcut to copy the selected text.';
+  }
+});
+
+contextDialog.addEventListener('close', () => {
+  if (!contextDialog.open) contextDraft.value = '';
+});
 
 function layoutIcon(columns, rows) {
   let dividers = rows === 2 ? 'M3 12h18' : '';

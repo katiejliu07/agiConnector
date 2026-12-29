@@ -2,7 +2,7 @@ import { agentCardSize, applyChanges, cleanBoard, escapeHTML as esc, fieldKinds,
 import { archiveWorkspace, createSync, fetchWorkspace, isSynced, joinBoard, listWorkspaces, registerWorkspace, renderedBoard } from './sync.mjs';
 import { defaultInk, initCanvas } from './canvas.mjs';
 import { contextSearch, keywordSearch, prepareContextSearch, searchDocuments } from './board-search.mjs';
-import { hasTerminalSelection, openBoardView, setTerminalBoard, setTerminalFrame, showAgentTerminal, showDriverTerminal, useDriverTerminal } from './terminal.mjs';
+import { hasTerminalSelection, openBoardView, setTerminalBoard, setTerminalFrame, showAgentTerminal, showDriverTerminal, showRootTerminalWithContext, useDriverTerminal } from './terminal.mjs';
 import { createWebDev } from './web-dev.mjs?v=studio-comments';
 import { createWorkerSync } from './worker-sync.mjs';
 import { canCloseAgent, closeableWorkers, dashboardItems } from './worker-tree.mjs';
@@ -182,6 +182,7 @@ const talk = route.catalogue ? null : initTalk({
   boardId: () => isolatedMode ? (sharedStatus ? route.workspace : null) : current().id,
   onError: toast, workflow: isolatedMode ? undefined : webDev.workflow, publishPreview: webDev.publishFromTalk, webDevEnabled: webDev.isEnabled,
   prepareBoard: isolatedMode ? undefined : persistTalkBoard,
+  openRootWithContext: isolatedMode ? undefined : showRootTerminalWithContext,
   ...(isolatedMode && {
     transport: (owner, action, options = {}) => {
       const conversation = owner.dotId === 'primary' ? '/talk' : '/dots/' + encodeURIComponent(owner.dotId);
