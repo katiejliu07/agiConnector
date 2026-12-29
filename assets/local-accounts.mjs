@@ -9,12 +9,14 @@ const form = field('local-account-key-form');
 const link = field('account-login-url');
 const feedback = field('accounts-feedback');
 const claudeCodeTerminal = field('account-terminal');
+const claudeCodeStatus = field('claude-code-status');
 const claudeCodeHosts = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com']);
 const labels = { chatgpt: 'ChatGPT', claude: 'Claude' };
 export const profileLabel = profile => profile.name === labels[profile.provider]
   ? profile.name : labels[profile.provider] + ' · ' + profile.name;
 let checking;
 let checkingClaudeCode;
+let accountBoard;
 let working = false;
 let polling;
 let selected;
@@ -42,22 +44,42 @@ const claudeCodeLogin = terminalConnection(claudeCodeTerminal, field('account-te
   },
   async onExit({ exitCode }) {
     if (!selected?.claudeCode) return;
+    const board = accountBoard;
     closePanel();
     feedback.textContent = exitCode === 0 ? 'Claude Code sign-in completed.' : 'Claude Code sign-in did not complete. Try again.';
-    if (checkingClaudeCode) await checkingClaudeCode;
-    await refreshClaudeCode();
+    await checkingClaudeCode?.promise;
+    if (accountBoard === board) await refreshClaudeCode();
   },
 });
 
+export function setAccountsBoard(board) {
+  if (accountBoard === board) return;
+  if (selected?.claudeCode) closePanel();
+  checkingClaudeCode?.controller.abort();
+  checkingClaudeCode = undefined;
+  accountBoard = board;
+  claudeCodeStatus.textContent = '';
+  feedback.textContent = '';
+  field('sign-in-claude-code').disabled = field('open-claude-code').disabled = !board;
+  if (dialog.open && !field('accounts-panel').hidden) void refreshClaudeCode();
+}
+
 function refreshClaudeCode() {
-  checkingClaudeCode ??= terminalRequest('/accounts/claude-code').then(({ state }) => {
-    field('claude-code-status').textContent = {
-      connected: 'Signed in', disconnected: 'Signed out', missing: 'Install Claude Code CLI', unavailable: 'Could not check sign-in',
+  if (!accountBoard) return;
+  if (checkingClaudeCode) return checkingClaudeCode.promise;
+  const check = { controller: new AbortController() };
+  checkingClaudeCode = check;
+  check.promise = terminalRequest('/accounts/claude-code?board=' + encodeURIComponent(accountBoard), undefined,
+    check.controller.signal).then(({ state }) => {
+    if (checkingClaudeCode !== check) return;
+    claudeCodeStatus.textContent = {
+      connected: 'Signed in', disconnected: 'Signed out', missing: 'Install Claude Code CLI',
+      unsupported: 'Update Claude Code CLI for Board profiles', unavailable: 'Could not check sign-in',
     }[state];
   }, () => {
-    field('claude-code-status').textContent = 'Could not check sign-in';
-  }).finally(() => { checkingClaudeCode = undefined; });
-  return checkingClaudeCode;
+    if (checkingClaudeCode === check) claudeCodeStatus.textContent = 'Could not check sign-in';
+  }).finally(() => { if (checkingClaudeCode === check) checkingClaudeCode = undefined; });
+  return check.promise;
 }
 
 async function request(path, body) {
@@ -209,15 +231,15 @@ for (const provider of Object.keys(labels)) {
   field('add-' + provider + '-account').addEventListener('click', () => open(provider));
 }
 field('sign-in-claude-code').addEventListener('click', () => {
-  if (working || selected?.claudeCode) return;
+  if (!accountBoard || working || selected?.claudeCode) return;
   closePanel();
   selected = { claudeCode: true };
   panel.hidden = claudeCodeTerminal.hidden = false;
   feedback.textContent = '';
   field('account-login-title').textContent = 'Sign in with Claude';
-  field('account-login-instructions').textContent = 'Complete sign-in in the browser opened by Claude Code.';
+  field('account-login-instructions').textContent = 'Complete sign-in for this Board in the browser opened by Claude Code.';
   link.textContent = 'Open Claude sign-in page';
-  void claudeCodeLogin.openDriver('claude-code-login', 'Claude Code sign-in');
+  void claudeCodeLogin.openDriver('claude-code-login', 'Claude Code sign-in', { board: accountBoard });
 });
 field('open-claude-code').addEventListener('click', () => {
   dialog.close();

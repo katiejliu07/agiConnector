@@ -8,6 +8,7 @@ import { createWorkerSync } from './worker-sync.mjs';
 import { canCloseAgent, closeableWorkers, dashboardItems } from './worker-tree.mjs';
 import { workerPath, workerRequest } from './worker-api.mjs';
 import { createAgentSettings } from './agent-settings.mjs';
+import { setAccountsBoard } from './local-accounts.mjs';
 import { previewAgentTree } from './agent-tree-preview.mjs';
 import { initTalk } from './talk.mjs?v=claude-dot-settings-20261224';
 import { initDevices } from './connected-drivers.mjs';
@@ -404,6 +405,7 @@ function render() {
   canvas.setBoard(activeBoard, visible, record.id);
   restoreDashboard.hidden = !activeBoard.items.some(item => item.values?.dashboard_cleared);
   setTerminalBoard({ ...activeBoard, items: visible }, record.id, canvas.frame(), canCloseDashboardAgent);
+  setAccountsBoard(record.id);
   talk?.setBoard(isolatedMode && !sharedStatus ? null : record.id);
   webDev?.selectBoard(isolatedMode ? { ...record, site: Boolean(sharedStatus?.preview) } : record);
   devices?.sync();

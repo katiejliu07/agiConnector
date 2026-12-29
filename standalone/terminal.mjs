@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -56,21 +56,49 @@ async function claudeCodeExecutable(windows) {
   throw requestError(424, 'Install the official Claude Code CLI and restart the Board, or set AGICONNECTOR_CLAUDE_BIN to its full executable path.');
 }
 
-async function claudeCodeStatus(state) {
+function requiredClaudeBoard(board) {
+  if (typeof board !== 'string' || !allowedName.test(board)) {
+    throw requestError(400, 'Select a Board before using Claude Code.');
+  }
+  return board;
+}
+
+async function claudeCodeProfile(state, board) {
+  const command = await claudeCodeExecutable(process.platform === 'win32');
+  // Board IDs are case-sensitive even on case-insensitive filesystems.
+  const profile = createHash('sha256').update(board).digest('hex');
+  const directory = join(await realpath(state), 'claude-code', profile);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (await realpath(directory) !== directory) {
+    throw requestError(409, 'Claude Code needs a dedicated profile directory for this Board.');
+  }
+  const env = { ...terminalEnvironment(), CLAUDE_CONFIG_DIR: directory };
+  const { stdout } = await exec(command, ['auth', 'status'], {
+    cwd: state, env, windowsHide: true, timeout: 5000, maxBuffer: 65536,
+  }).catch(error => {
+    if (error.code === 1) return error;
+    throw error;
+  });
+  let status;
+  try { status = JSON.parse(stdout); } catch {}
+  const config = status?.configDirectory;
+  if (typeof status?.loggedIn !== 'boolean' || typeof config !== 'string' || !isAbsolute(config) ||
+      await realpath(config).catch(() => undefined) !== directory) {
+    throw requestError(422, 'Update Claude Code to a version that confirms the Board’s profile directory.');
+  }
+  return { command, env, loggedIn: status.loggedIn };
+}
+
+async function claudeCodeStatus(state, board) {
+  requiredClaudeBoard(board);
   try {
-    const command = await claudeCodeExecutable(process.platform === 'win32');
-    const { stdout } = await exec(command, ['auth', 'status'], {
-      cwd: state, env: terminalEnvironment(), windowsHide: true, timeout: 5000, maxBuffer: 65536,
-    }).catch(error => {
-      if (error.code === 1) return error;
-      throw error;
-    });
-    const { loggedIn } = JSON.parse(stdout);
-    if (typeof loggedIn === 'boolean') return { state: loggedIn ? 'connected' : 'disconnected' };
+    const { loggedIn } = await claudeCodeProfile(state, board);
+    return { state: loggedIn ? 'connected' : 'disconnected' };
   } catch (error) {
     if (error.status === 424) return { state: 'missing' };
+    if (error.status === 422) return { state: 'unsupported' };
+    return { state: 'unavailable' };
   }
-  return { state: 'unavailable' };
 }
 
 export function createTerminals({ state, resolveAccount, ask, spawnTerminal = spawn }) {
@@ -180,11 +208,11 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     const windows = process.platform === 'win32';
     const cwd = join(state, 'workspaces', board);
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    const env = terminalEnvironment();
+    let env = terminalEnvironment();
     let command;
     let args = [];
     if (mode === 'claude-code' || mode === 'claude-code-login') {
-      command = await claudeCodeExecutable(windows);
+      ({ command, env } = await claudeCodeProfile(state, board));
       if (mode === 'claude-code-login') args = ['auth', 'login'];
     } else {
       env.CODEX_HOME = join(profile?.directory || state, 'codex');
@@ -217,7 +245,8 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (!['shell', 'codex', 'claude', 'claude-code', 'claude-code-login'].includes(mode)) {
       throw requestError(400, 'Choose Local shell, ChatGPT, Claude, or Claude Code.');
     }
-    const board = data?.board || 'local';
+    const board = mode === 'claude-code' || mode === 'claude-code-login'
+      ? requiredClaudeBoard(data?.board) : data?.board || 'local';
     const agent = data?.agent || 'driver';
     if (!allowedName.test(board) || !allowedName.test(agent)) throw requestError(400, 'Invalid Board or agent.');
     const key = [board, agent, mode].join('/');
@@ -256,7 +285,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
 
   return {
     start,
-    claudeCodeStatus: () => claudeCodeStatus(state),
+    claudeCodeStatus: board => claudeCodeStatus(state, board),
     watch(key, read) {
       const existing = sessions.get(known.get(key));
       if (existing) return { session: existing.id, readOnly: true, report: true };

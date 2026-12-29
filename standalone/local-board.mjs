@@ -129,7 +129,7 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
 
     if (terminalRoute === '/accounts/claude-code') {
       requiredMethod('GET');
-      return send(terminals.claudeCodeStatus());
+      return send(terminals.claudeCodeStatus(url.searchParams.get('board')));
     }
     if (terminalRoute === '/accounts' && !write) {
       const available = await profiles();
