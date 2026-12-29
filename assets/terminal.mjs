@@ -107,7 +107,7 @@ function terminalPane(row, column, index) {
       map.selection(undefined);
       rememberAssignment(index, { mode, name });
     }
-    const target = mode === 'claude-code' ? { board: boardId } : reference;
+    const target = mode === 'claude-code' || (mode === 'shell' && !driver) ? { board: boardId } : reference;
     return connection.openDriver(mode, name, target, paste);
   }
   return {
@@ -115,6 +115,7 @@ function terminalPane(row, column, index) {
     restore() {
       const assigned = terminalAssignments()?.[index];
       if (driverModes.has(assigned?.mode)) openDriver(assigned.mode, assigned.name);
+      else if (!assigned && !driver && index === 0 && !terminal.hidden) openDriver('shell', 'Local shell');
       else choose(assigned?.id, false, assigned?.savedSettings);
     },
     dispose: () => driver ? connection.closeRemote() : connection.clear()
@@ -127,7 +128,8 @@ export function useDriverTerminal(transport) {
 }
 
 export function showDriverTerminal(mode, name, { paste } = {}) {
-  openBoardView('terminal-tab');
+  const tab = tabs.find(item => item.id === 'terminal-tab');
+  if (tab) openView(tab, undefined, false);
   return panes[0]?.openDriver(mode, name, undefined, paste);
 }
 
@@ -167,19 +169,13 @@ function showOptions(open) {
   trigger.setAttribute('aria-expanded', String(open));
 }
 
-picker.addEventListener('pointerenter', event => {
-  if (event.pointerType === 'mouse') showOptions(true);
-});
-picker.addEventListener('pointerleave', event => {
-  if (event.pointerType === 'mouse' && !options.contains(document.activeElement)) showOptions(false);
-});
 picker.addEventListener('focusout', event => {
-  if (!picker.contains(event.relatedTarget) && !picker.matches(':hover')) showOptions(false);
+  if (!picker.contains(event.relatedTarget)) showOptions(false);
 });
 document.addEventListener('pointerdown', event => {
   if (!picker.contains(event.target)) showOptions(false);
 });
-trigger.addEventListener('click', event => showOptions(event.pointerType === 'mouse' || options.hidden));
+trigger.addEventListener('click', () => showOptions(options.hidden));
 picker.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !options.hidden) {
     event.preventDefault();
@@ -210,7 +206,7 @@ export function openBoardView(id) {
   if (tab) openView(tab);
 }
 
-function openView(selected, agentId) {
+function openView(selected, agentId, startLocalShell = true) {
   if (selected.disabled || selected.hidden) return;
   if (selected.id === 'web-dev-tab' && selected.dataset.enabled !== 'true') {
     window.dispatchEvent(new Event('board:web-dev-select'));
@@ -230,6 +226,7 @@ function openView(selected, agentId) {
   else devicesButton.removeAttribute('aria-current');
   picker.hidden = terminal.hidden;
   if (picker.hidden) showOptions(false);
+  else if (startLocalShell && !agentId && !driver && !hasTerminalSelection()) panes[0]?.openDriver('shell', 'Local shell');
   window.dispatchEvent(new CustomEvent('board:viewchange', { detail: { view, agentId } }));
 }
 

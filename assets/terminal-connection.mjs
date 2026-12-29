@@ -40,10 +40,11 @@ export async function terminalRequest(path, data, signal, service = endpoint, ke
     credentials: 'same-origin', body: write ? JSON.stringify(data) : undefined, signal, keepalive
   });
   const failure = message => Object.assign(new Error(message), { status: response.status });
-  if (response.status === 401) throw failure('Lambda sign-in is required to reach the driver.');
   if (response.status === 403) throw failure('This account does not have driver access.');
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
+    if (response.status === 401) throw failure(problem.code === 'local_session_required'
+      ? problem.error : 'Lambda sign-in is required to reach the driver.');
     if (['terminal_bridge_unconfigured', 'terminal_bridge_offline', 'repair_gateway_offline'].includes(problem.code)) {
       throw failure(problem.error);
     }
@@ -90,6 +91,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
     }
     mount.hidden = true;
     status.removeAttribute('title');
+    status.removeAttribute('data-terminal-error');
   }
 
   function clear() {
@@ -135,9 +137,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
         cursorBlink: true, fontSize: 13, scrollback: 5000, fontFamily: 'Menlo, Consolas, ui-monospace, monospace',
         macOptionIsMeta: true, minimumContrastRatio: 1, disableStdin: state.readOnly,
         vtExtensions: { kittyKeyboard: true, win32InputMode: true },
-        // The board terminal service is hosted by the Windows ConPTY driver.
-        // Its scrollback/resize behavior differs from a Unix PTY.
-        ...(!transport && service === endpoint && { windowsPty: { backend: 'conpty' } }),
+        ...(connection.windowsPty && { windowsPty: { backend: 'conpty' } }),
         theme: terminalTheme()
       });
       const fit = new window.FitAddon.FitAddon();
@@ -145,7 +145,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       state.terminal = term;
       mount.hidden = false;
       term.open(mount);
-      if (!transport && compose?.provider === 'codex') {
+      if (connection.windowsPty && compose?.provider === 'codex') {
         // The Windows PTY owns cursor reports. A second reply from this
         // rendering client can arrive as Escape and interrupt a Codex turn.
         const cursorPositionQuery = params => params.length === 1 && params[0] === 6;
@@ -205,10 +205,19 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       state.observer.observe(mount);
       fit.fit();
       state.stream = transport ? transport.output(connection.session) : new EventSource(sessionService + base + '/output');
+      let replays = 0;
       state.stream.addEventListener('output', event => {
         const chunk = JSON.parse(event.data);
         state.lastOutput = performance.now();
-        term.write(chunk);
+        if (event.lastEventId === 'replay') {
+          // Historical terminal queries were already answered when they were live.
+          replays++;
+          term.options.disableStdin = true;
+          term.write(chunk, () => {
+            replays--;
+            if (!signal.aborted && !replays) term.options.disableStdin = state.readOnly || state.ended === true;
+          });
+        } else term.write(chunk);
         onOutput?.(chunk);
       });
       // Another tab, pane or device viewing this session may have resized it last. A CLI drawn
@@ -259,6 +268,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       if (!signal.aborted) {
         state.ended = true;
         status.textContent = name + ' · ' + error.message;
+        status.toggleAttribute('data-terminal-error', true);
         onError?.(error);
       }
     }

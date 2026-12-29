@@ -289,12 +289,6 @@ const submissionsDatabase = route.workspace ? connectSubmissionsDatabase({
   board: route.workspace,
 }) : null;
 const boardController = route.workspace ? createController($('open-shared-controller'),route.workspace) : null;
-if (!isolatedMode) {
-  const localTerminal = $('open-controller');
-  localTerminal.setAttribute('aria-label', 'Open local shell');
-  localTerminal.title = 'Open local shell';
-  localTerminal.addEventListener('click', () => showDriverTerminal('shell', 'Local shell'));
-}
 const integrations = route.workspace ? sharedIntegrations({
   board: route.workspace, openTerminal: showDriverTerminal,
   openRoot: () => showAgentTerminal(rootAgentId),
@@ -1159,7 +1153,7 @@ if (!isolatedMode && viewUrl.searchParams.get('preview') === 'agent-tree') {
 }
 if (isolatedMode) {
   document.body.classList.add('isolated-workspace');
-  for (const key of ['open-controller', 'open-devices', 'open-multiagent-settings', 'add-workspace', 'share-board',
+  for (const key of ['open-devices', 'open-multiagent-settings', 'add-workspace', 'share-board',
     'talk-tab', 'web-dev-tab', 'terminal-tab', 'tool-dock']) $(key).hidden = true;
   document.querySelector('.search-modes').hidden = true;
   $('board-ssh-access').hidden = true;

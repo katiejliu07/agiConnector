@@ -202,14 +202,17 @@ export async function startConnector({ port = 4396, board, state, providers = cr
       const url = new URL(req.url, address);
       const { pathname } = url;
       if (await serveBoardPage(req, res, pathname)) return;
-      const cookie = /(?:^|;\s*)agi_board_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+      const cookieName = 'agi_board_session_' + address.port;
+      const cookies = req.headers.cookie?.split(';') || [];
+      const cookie = cookies.map(part => part.trim()).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
       const supplied = Buffer.from(String(req.headers['x-connector-session'] ?? cookie ?? ''));
       if (supplied.length !== sessionBytes.length || !timingSafeEqual(supplied, sessionBytes)) {
-        throw requestError(401, 'Provide this local backend session token.');
+        json(res, 401, { code: 'local_session_required', error: 'Open the current Board link printed by npm start to reconnect.' });
+        return;
       }
       if (pathname === '/api/session' && ['GET', 'POST'].includes(req.method)) {
         if (req.method === 'POST') {
-          res.setHeader('Set-Cookie', 'agi_board_session=' + sessionToken + '; Path=/; HttpOnly; SameSite=Strict');
+          res.setHeader('Set-Cookie', cookieName + '=' + sessionToken + '; Path=/; HttpOnly; SameSite=Strict');
         }
         json(res, 200, { ok: true });
         return;

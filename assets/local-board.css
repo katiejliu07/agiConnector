@@ -10,3 +10,34 @@
   z-index: 1000;
 }
 #local-account-key-form input { margin-right: .5rem; }
+
+#terminal-layout-picker {
+  right: calc(var(--dock-inset) + var(--chrome-size) + var(--layout-gap));
+  top: var(--dock-inset);
+  flex-direction: row;
+  gap: 3px;
+}
+#terminal-layout-picker > #local-shell { width: auto; padding: 0 10px; white-space: nowrap; }
+.isolated-workspace #terminal-layout-picker { right: calc(var(--dock-inset) + 2 * (var(--chrome-size) + var(--layout-gap))); }
+#terminal-layout-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--glass-rim);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--glass-shadow);
+}
+.terminal-session-status[data-terminal-error] { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 800px) {
+  body:has(#terminal-tab[aria-selected="true"]) .view-tabs {
+    top: calc(var(--dock-inset) + var(--chrome-size) + 5px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .terminal-pane[data-top-row] { --pane-top: calc(var(--dock-inset) + 2 * var(--chrome-size) + 12px); }
+}

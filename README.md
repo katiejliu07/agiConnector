@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Open the full Board link printed by `npm start` in a browser on the same computer. The default address is `http://127.0.0.1:4396/board/`. Keep the launch link on your computer and leave the terminal running. On Windows PowerShell, use `npm.cmd` if script execution blocks `npm`. Terminal uses the official [node-pty](https://github.com/microsoft/node-pty) dependency.
+Open the full Board link printed by `npm start` in a browser on the same computer. The default address is `http://127.0.0.1:4396/board/`. Keep the launch link on your computer and leave the server running. After restarting the server, open the newly printed link to reconnect. On Windows PowerShell, use `npm.cmd` if script execution blocks `npm`. Terminal uses the official [node-pty](https://github.com/microsoft/node-pty) dependency.
 
 ## Connect your AI
 
@@ -57,7 +57,7 @@ The same `npm start` process runs these teams. Workers analyze the goal and atta
 
 - **Dashboard** supports local boards, drawing, search, and workspace persistence.
 - **Talk** supports provider replies, Dot creation and forks, settings, stopping active replies, file attachments, and People chat between local browser tabs. The backend sends pasted text and supported image attachments to the selected provider. Code blocks can run on request in the Board's isolated browser runner.
-- **Terminal** supports a local shell, a native Codex session using your local Codex profile, and a Claude API chat session. Open **Local shell** on the Terminal tab for the shell on your own computer.
+- **Terminal** opens a native shell on the computer running AGI Connector. Select **Local shell** to return to it after opening an agent terminal. The local shell uses the Board’s local session and works before you connect an AI account.
 - **Routing and Practices** save configuration in the local backend. Hosted features such as Keep Working, shared boards, remote device pairing, and hosted plugins require their corresponding Board services. Web Preview is off.
 
 ## Use the API

@@ -12,6 +12,7 @@ import { requestError } from './providers.mjs';
 const allowedName = /^[a-zA-Z0-9_-]{1,80}$/;
 const terminalSize = (value, maximum) => Number.isInteger(value) && value >= 2 && value <= maximum;
 const exec = promisify(execFile);
+const connection = session => ({ session: session.id, ...(session.windowsPty && { windowsPty: true }) });
 const baseEnvironment = new Set([
   'path', 'home', 'userprofile', 'appdata', 'localappdata', 'programdata', 'systemroot', 'windir',
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
@@ -111,7 +112,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
   let closed = false;
 
   function push(session, type, value) {
-    const event = 'event: ' + type + '\ndata: ' + JSON.stringify(value) + '\n\n';
+    const event = (type === 'output' ? 'id:\n' : '') + 'event: ' + type + '\ndata: ' + JSON.stringify(value) + '\n\n';
     if (type === 'output') session.buffer = (session.buffer + value).slice(-200000);
     for (const stream of session.streams) {
       if (stream.destroyed || stream.writableLength > 512 * 1024) stream.destroy();
@@ -284,7 +285,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (nativeClaude && claudeDisconnects.has(board)) throw requestError(409, 'Wait for Claude Code to disconnect.');
     const key = [board, agent, mode].join('/');
     const existing = sessions.get(known.get(key));
-    if (existing && !existing.ended && !data?.launchWithSettings) return { session: existing.id };
+    if (existing && !existing.ended && !data?.launchWithSettings) return connection(existing);
     const profile = (mode === 'codex' || mode === 'claude') &&
       await resolveAccount(mode === 'codex' ? 'chatgpt' : 'claude', settings?.accountId);
     let launch;
@@ -297,11 +298,11 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (nativeClaude && claudeDisconnects.has(board)) throw requestError(409, 'Wait for Claude Code to disconnect.');
     // Check for a session after filesystem or sign-in work. Spawn and register without yielding.
     const current = sessions.get(known.get(key));
-    if (current && !current.ended && !data?.launchWithSettings) return { session: current.id };
+    if (current && !current.ended && !data?.launchWithSettings) return connection(current);
     if ([...sessions.values()].filter(session => session !== current && !session.ended).length >= 20) {
       throw requestError(429, 'Close a terminal before opening another.');
     }
-    const session = { id: randomUUID(), key, streams: new Set(), buffer: '' };
+    const session = { id: randomUUID(), key, streams: new Set(), buffer: '', windowsPty: Boolean(launch && process.platform === 'win32') };
     if (launch) {
       try { session.process = spawnTerminal(launch.command, launch.args, launch.options); }
       catch { throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.'); }
@@ -319,7 +320,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     known.set(key, session.id);
     sessions.set(session.id, session);
     stop(current);
-    return { session: session.id };
+    return connection(session);
   }
 
   return {
@@ -357,7 +358,11 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       if (action === 'output' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' });
         res.write(': connected\n\n');
-        if (session.buffer) res.write('event: output\ndata: ' + JSON.stringify(session.buffer) + '\n\n');
+        if (session.buffer) {
+          const replay = session.attached ? 'id: replay\n' : '';
+          res.write(replay + 'event: output\ndata: ' + JSON.stringify(session.buffer) + '\n\n');
+        }
+        session.attached = true;
         if (session.ended) return res.end('event: exit\ndata: ' + JSON.stringify(session.ended) + '\n\n');
         const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000).unref();
         session.streams.add(res);

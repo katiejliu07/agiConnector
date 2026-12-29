@@ -31,8 +31,14 @@ test('the gateway serves and protects the original Board workspace backend', asy
   });
   const headers = { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' };
   const path = origin + '/board/api/workspaces';
-  assert.equal((await fetch(path)).status, 401);
+  const signedOut = await fetch(path);
+  assert.equal(signedOut.status, 401);
+  assert.equal((await signedOut.json()).code, 'local_session_required');
   assert.equal((await fetch('http://127.0.0.1:' + board.port + '/workspaces')).status, 401);
+  const browser = await fetch(origin + '/api/session', { method: 'POST', headers });
+  const cookie = browser.headers.get('set-cookie').split(';')[0];
+  assert.equal(cookie, 'agi_board_session_' + new URL(origin).port + '=' + sessionToken);
+  assert.equal((await fetch(path, { headers: { Cookie: cookie } })).status, 200);
   assert.deepEqual(await (await fetch(path, { headers })).json(), { workspaces: [] });
   const created = await fetch(path + '/local-board/register', {
     method: 'POST', headers,
