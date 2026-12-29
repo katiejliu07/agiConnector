@@ -573,11 +573,18 @@
       <section id="accounts-panel" role="tabpanel" aria-labelledby="accounts-tab" hidden>
         <fieldset id="account-controls" class="account-login" aria-label="Manage connected accounts">
           <div class="plugin-actions">
-            <button type="button" class="button secondary" id="add-claude-account">Add Claude</button>
+            <button type="button" class="button secondary" id="add-claude-account">Add Claude API account</button>
             <button type="button" class="button secondary" id="add-chatgpt-account">Add ChatGPT</button>
-            <button type="button" class="button secondary" id="open-claude-code">Open Claude Code</button>
           </div>
           <div id="account-list" class="account-grid"></div>
+          <div class="account-card">
+            <h3>Claude Code</h3>
+            <span id="claude-code-status" role="status"></span>
+            <div class="plugin-actions">
+              <button type="button" class="button secondary" id="sign-in-claude-code">Sign in with Claude</button>
+              <button type="button" class="button secondary" id="open-claude-code">Open Claude Code</button>
+            </div>
+          </div>
         </fieldset>
         <div class="accounts-feedback">
           <p id="accounts-feedback" role="status"></p>
@@ -600,7 +607,7 @@
             <button class="button primary" type="submit">Finish sign-in</button>
             <p id="codex-return-feedback" role="status"></p>
           </form>
-          <div id="account-terminal" class="account-terminal">
+          <div id="account-terminal" class="account-terminal" hidden>
             <p id="account-terminal-status" role="status"></p>
           </div>
         </section>

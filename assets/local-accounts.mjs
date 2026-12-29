@@ -1,4 +1,5 @@
 import { showDriverTerminal } from './terminal.mjs';
+import { terminalConnection, terminalRequest } from './terminal-connection.mjs';
 
 const field = id => document.getElementById(id);
 const controls = field('account-controls');
@@ -7,13 +8,57 @@ const panel = field('account-login');
 const form = field('local-account-key-form');
 const link = field('account-login-url');
 const feedback = field('accounts-feedback');
+const claudeCodeTerminal = field('account-terminal');
+const claudeCodeHosts = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com']);
 const labels = { chatgpt: 'ChatGPT', claude: 'Claude' };
 export const profileLabel = profile => profile.name === labels[profile.provider]
   ? profile.name : labels[profile.provider] + ' · ' + profile.name;
 let checking;
+let checkingClaudeCode;
 let working = false;
 let polling;
 let selected;
+let claudeCodeOutput = '';
+
+const claudeCodeLogin = terminalConnection(claudeCodeTerminal, field('account-terminal-status'), {
+  idle: '',
+  onOutput(chunk) {
+    if (!selected?.claudeCode || !link.hidden) return;
+    claudeCodeOutput = (claudeCodeOutput + chunk).slice(-16000);
+    const plain = claudeCodeOutput.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+    for (const [candidate] of plain.matchAll(/https:\/\/[^\s\x1b<>"'\x07]+(?=[\s\x1b\x07])/g)) {
+      try {
+        const url = new URL(candidate);
+        if (!claudeCodeHosts.has(url.hostname) || url.port || url.username || url.password || url.hash ||
+            !(url.pathname === '/authorize' || url.pathname.endsWith('/oauth/authorize')) ||
+            !url.searchParams.has('state') || !url.searchParams.has('code_challenge') ||
+            ['access_token', 'refresh_token', 'id_token', 'token'].some(key => url.searchParams.has(key)) ||
+            (url.searchParams.has('code') && url.searchParams.get('code') !== 'true')) continue;
+        link.href = url.href;
+        link.hidden = false;
+        break;
+      } catch {}
+    }
+  },
+  async onExit({ exitCode }) {
+    if (!selected?.claudeCode) return;
+    closePanel();
+    feedback.textContent = exitCode === 0 ? 'Claude Code sign-in completed.' : 'Claude Code sign-in did not complete. Try again.';
+    if (checkingClaudeCode) await checkingClaudeCode;
+    await refreshClaudeCode();
+  },
+});
+
+function refreshClaudeCode() {
+  checkingClaudeCode ??= terminalRequest('/accounts/claude-code').then(({ state }) => {
+    field('claude-code-status').textContent = {
+      connected: 'Signed in', disconnected: 'Signed out', missing: 'Install Claude Code CLI', unavailable: 'Could not check sign-in',
+    }[state];
+  }, () => {
+    field('claude-code-status').textContent = 'Could not check sign-in';
+  }).finally(() => { checkingClaudeCode = undefined; });
+  return checkingClaudeCode;
+}
 
 async function request(path, body) {
   const response = await fetch('/api/' + path, body === undefined ? {} : {
@@ -29,10 +74,12 @@ export async function loadProfiles() {
 }
 
 function closePanel() {
+  if (selected?.claudeCode) void claudeCodeLogin.closeRemote();
   selected = undefined;
-  panel.hidden = form.hidden = link.hidden = true;
+  panel.hidden = form.hidden = link.hidden = claudeCodeTerminal.hidden = true;
   link.removeAttribute('href');
   form.reset();
+  claudeCodeOutput = '';
 }
 
 function action(label, handler) {
@@ -52,7 +99,7 @@ function render(profiles) {
     const row = document.createElement('div');
     row.className = 'account-card';
     const title = document.createElement('h3');
-    title.textContent = profileLabel(profile);
+    title.textContent = profile.id === 'claude' ? 'Claude API' : profileLabel(profile);
     const state = document.createElement('span');
     state.textContent = { connected: 'Connected', connecting: 'Signing in…', disconnected: 'Signed out', missing: 'Install Codex CLI' }[profile.state];
     const actions = document.createElement('div');
@@ -81,12 +128,13 @@ function render(profiles) {
     closePanel();
   }
   if (dialog.open && profiles.some(profile => profile.state === 'connecting')) {
-    polling = setTimeout(refreshAccounts, 1000);
+    polling = setTimeout(() => refreshAccounts({ checkClaudeCode: false }), 1000);
   }
 }
 
-export function refreshAccounts() {
+export function refreshAccounts({ checkClaudeCode = true } = {}) {
   clearTimeout(polling);
+  if (checkClaudeCode) void refreshClaudeCode();
   checking ??= loadProfiles().then(render, error => {
     feedback.textContent = error.message;
   }).finally(() => { checking = undefined; });
@@ -134,8 +182,10 @@ function open(provider, profile, rename = false) {
   const create = !profile;
   selected = { id: profile?.id, provider, rename };
   panel.hidden = false;
-  field('account-login-title').textContent = rename ? 'Rename account' : (create ? 'Add ' : 'Connect ') + labels[provider];
-  field('account-login-instructions').textContent = !rename && provider === 'claude' ? 'Enter your Claude Console API key.' : '';
+  const label = provider === 'claude' ? 'Claude API account' : labels[provider];
+  field('account-login-title').textContent = rename ? 'Rename account' : (create ? 'Add ' : 'Connect ') + label;
+  field('account-login-instructions').textContent = !rename && provider === 'claude'
+    ? 'Enter a Claude Console API key for Talk and team workers.' : '';
   field('local-account-name-field').hidden = !create && !rename;
   field('local-account-key-field').hidden = rename || provider !== 'claude';
   form.elements.accountName.required = create || rename;
@@ -158,6 +208,17 @@ function open(provider, profile, rename = false) {
 for (const provider of Object.keys(labels)) {
   field('add-' + provider + '-account').addEventListener('click', () => open(provider));
 }
+field('sign-in-claude-code').addEventListener('click', () => {
+  if (working || selected?.claudeCode) return;
+  closePanel();
+  selected = { claudeCode: true };
+  panel.hidden = claudeCodeTerminal.hidden = false;
+  feedback.textContent = '';
+  field('account-login-title').textContent = 'Sign in with Claude';
+  field('account-login-instructions').textContent = 'Complete sign-in in the browser opened by Claude Code.';
+  link.textContent = 'Open Claude sign-in page';
+  void claudeCodeLogin.openDriver('claude-code-login', 'Claude Code sign-in');
+});
 field('open-claude-code').addEventListener('click', () => {
   dialog.close();
   field('boards-drawer').close();

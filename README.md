@@ -15,7 +15,7 @@ Open the full Board link printed by `npm start` in a browser on the same compute
 
 ## Connect your AI
 
-In the browser, open **Boards → Multiagent settings → Accounts**. Connect the default ChatGPT or Claude account, or use **Add ChatGPT** and **Add Claude** to create as many named profiles as you need. Each profile signs in separately. In **Talk**, open the Dot’s settings and choose **Model and effort** to select a named account for that Dot. For a native AI terminal, choose an account in the agent’s settings and select **Open with saved settings**.
+In the browser, open **Boards → Multiagent settings → Accounts**. Connect the default ChatGPT or Claude API account, or use **Add ChatGPT** and **Add Claude API account** to create as many named profiles as you need. Each profile signs in separately. In **Talk**, open the Dot’s settings and choose **Model and effort** to select a named account for that Dot. For a native AI terminal, choose an account in the agent’s settings and select **Open with saved settings**.
 
 You can keep ChatGPT and Claude connected in the same local installation. Dots and team workers can reuse a connected profile without signing in again. To use both providers in one team, name their connected profiles in your Talk request. Each request uses the credentials of its selected profile. Your GitHub login controls access to the repository and is separate from these AI connections.
 
@@ -39,7 +39,7 @@ npm run ai -- chat claude "Say hello"
 
 Run `npm run ai -- accounts` to check both connections. Run `npm run ai -- disconnect chatgpt` or `npm run ai -- disconnect claude` to clear a connection from this backend.
 
-**Claude subscription in Terminal.** Install the [official Claude Code CLI](https://code.claude.com/docs/en/quickstart) on the computer running AGI Connector. In **Accounts**, select **Open Claude Code** and follow the CLI's sign-in prompts. The CLI manages its own sign-in and opens in the selected Board's workspace. If the executable is outside your `PATH`, set `AGICONNECTOR_CLAUDE_BIN` to its full path before starting the Board. On Windows, use the native executable. **Add Claude** connects a Claude Console API key for Board Talk and teams.
+**Claude subscription in Terminal.** Install the [official Claude Code CLI](https://code.claude.com/docs/en/quickstart) on the computer running AGI Connector. In **Accounts**, choose **Sign in with Claude** and complete Anthropic's browser sign-in. Accounts shows the CLI's sign-in status. Choose **Open Claude Code** to use the subscription in the selected Board's Terminal. If the executable is outside your `PATH`, set `AGICONNECTOR_CLAUDE_BIN` to its full path before starting the Board. On Windows, use the native executable. **Add Claude API account** connects a Claude Console API key for Board Talk and teams.
 
 ## Run a local team
 

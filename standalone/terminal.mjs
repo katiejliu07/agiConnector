@@ -1,17 +1,27 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { spawn } from 'node-pty';
 import { requestError } from './providers.mjs';
 
 const allowedName = /^[a-zA-Z0-9_-]{1,80}$/;
 const terminalSize = (value, maximum) => Number.isInteger(value) && value >= 2 && value <= maximum;
+const exec = promisify(execFile);
 const baseEnvironment = new Set([
   'path', 'home', 'userprofile', 'appdata', 'localappdata', 'programdata', 'systemroot', 'windir',
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
 ]);
+
+function terminalEnvironment() {
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
+    TERM: 'xterm-256color',
+  };
+}
 
 function executablePaths(executable) {
   return isAbsolute(executable) ? [executable] : (process.env.PATH || '').split(delimiter)
@@ -46,6 +56,23 @@ async function claudeCodeExecutable(windows) {
   throw requestError(424, 'Install the official Claude Code CLI and restart the Board, or set AGICONNECTOR_CLAUDE_BIN to its full executable path.');
 }
 
+async function claudeCodeStatus(state) {
+  try {
+    const command = await claudeCodeExecutable(process.platform === 'win32');
+    const { stdout } = await exec(command, ['auth', 'status'], {
+      cwd: state, env: terminalEnvironment(), windowsHide: true, timeout: 5000, maxBuffer: 65536,
+    }).catch(error => {
+      if (error.code === 1) return error;
+      throw error;
+    });
+    const { loggedIn } = JSON.parse(stdout);
+    if (typeof loggedIn === 'boolean') return { state: loggedIn ? 'connected' : 'disconnected' };
+  } catch (error) {
+    if (error.status === 424) return { state: 'missing' };
+  }
+  return { state: 'unavailable' };
+}
+
 export function createTerminals({ state, resolveAccount, ask, spawnTerminal = spawn }) {
   const sessions = new Map();
   const known = new Map();
@@ -62,6 +89,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
 
   function end(session, exitCode) {
     if (session.ended) return;
+    clearTimeout(session.expiry);
     session.ended = { exitCode };
     push(session, 'exit', session.ended);
     for (const stream of session.streams) stream.end();
@@ -71,10 +99,10 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     }, 30000).unref();
   }
 
-  function stop(session) {
+  function stop(session, exitCode = 0) {
     if (!session || session.ended) return;
     try { session.process.kill(); }
-    finally { end(session, 0); }
+    finally { end(session, exitCode); }
   }
 
   function claudeTerminal(session, accountId) {
@@ -152,14 +180,12 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     const windows = process.platform === 'win32';
     const cwd = join(state, 'workspaces', board);
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    const env = {
-      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => baseEnvironment.has(name.toLowerCase()))),
-      TERM: 'xterm-256color',
-    };
+    const env = terminalEnvironment();
     let command;
     let args = [];
-    if (mode === 'claude-code') {
+    if (mode === 'claude-code' || mode === 'claude-code-login') {
       command = await claudeCodeExecutable(windows);
+      if (mode === 'claude-code-login') args = ['auth', 'login'];
     } else {
       env.CODEX_HOME = join(profile?.directory || state, 'codex');
       await mkdir(env.CODEX_HOME, { recursive: true, mode: 0o700 });
@@ -188,7 +214,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
 
   async function start(data, settings) {
     const mode = data?.mode || data?.provider || 'codex';
-    if (!['shell', 'codex', 'claude', 'claude-code'].includes(mode)) {
+    if (!['shell', 'codex', 'claude', 'claude-code', 'claude-code-login'].includes(mode)) {
       throw requestError(400, 'Choose Local shell, ChatGPT, Claude, or Claude Code.');
     }
     const board = data?.board || 'local';
@@ -218,6 +244,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       catch { throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.'); }
       session.process.onData(value => push(session, 'output', value));
       session.process.onExit(({ exitCode }) => end(session, exitCode));
+      if (mode === 'claude-code-login') session.expiry = setTimeout(() => stop(session, 1), 5 * 60 * 1000).unref();
     } else {
       session.process = claudeTerminal(session, profile.id);
     }
@@ -229,6 +256,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
 
   return {
     start,
+    claudeCodeStatus: () => claudeCodeStatus(state),
     watch(key, read) {
       const existing = sessions.get(known.get(key));
       if (existing) return { session: existing.id, readOnly: true, report: true };

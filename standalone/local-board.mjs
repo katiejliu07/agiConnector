@@ -127,6 +127,10 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
     const terminalRoute = pathname.startsWith(terminalRoot + '/') ? pathname.slice(terminalRoot.length)
       : route?.startsWith('/native/') ? route.slice('/native'.length) : null;
 
+    if (terminalRoute === '/accounts/claude-code') {
+      requiredMethod('GET');
+      return send(terminals.claudeCodeStatus());
+    }
     if (terminalRoute === '/accounts' && !write) {
       const available = await profiles();
       const equivalent = { connected: 'connected', connecting: 'signed_out', disconnected: 'signed_out', missing: 'unavailable' };

@@ -721,6 +721,7 @@ test('Claude Code opens a native terminal without requiring a Board API profile'
   const spec = { board: 'my-board', mode: 'claude-code' };
   process.env.ANTHROPIC_API_KEY = 'test-only';
   process.env.AGICONNECTOR_CLAUDE_BIN = join(state, 'not-installed.exe');
+  assert.deepEqual(await terminal.claudeCodeStatus(), { state: 'missing' });
   await assert.rejects(terminal.start(spec), { status: 424, message: /Install the official Claude Code CLI/ });
   assert.equal(launches.length, 0);
 
@@ -734,4 +735,9 @@ test('Claude Code opens a native terminal without requiring a Board API profile'
   assert.equal(options.cwd, join(state, 'workspaces', 'my-board'));
   assert(!Object.hasOwn(options.env, 'ANTHROPIC_API_KEY'));
   assert(!Object.hasOwn(options.env, 'CODEX_HOME'));
+
+  const login = await terminal.start({ mode: 'claude-code-login' });
+  assert.notEqual(login.session, session);
+  assert.equal((await terminal.start({ mode: 'claude-code-login' })).session, login.session);
+  assert.deepEqual(launches[1].args, ['auth', 'login']);
 });
