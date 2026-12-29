@@ -13,3 +13,4 @@
 .agent-settings-effect, .agent-settings-feedback { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .agent-settings-feedback { min-height: 18px; }
 .agent-settings-current { margin: 0; padding: 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.agent-settings-warning { margin: 0; padding: 10px; border: 1px solid var(--warning); border-radius: var(--radius-control); color: var(--warning); font-size: 12px; line-height: 1.5; }

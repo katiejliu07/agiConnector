@@ -3,6 +3,7 @@ import { workerPath, workerRequest } from './worker-api.mjs';
 import { isManagedWorker } from './worker-tree.mjs';
 import { loadClaudeCodeStatus, loadProfiles, profileLabel } from './local-accounts.mjs';
 import { codexModels, profileModels } from './local-models.mjs';
+import { rootAgentId } from './model.mjs';
 import { providerFor } from './terminal-connection.mjs';
 
 const models = {
@@ -21,6 +22,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     <header><div><p class="agent-settings-provider"></p><h2 id="agent-settings-title">Agent settings</h2></div><button type="button" data-close aria-label="Close agent settings">×</button></header>
     <p class="agent-settings-current" aria-live="polite"></p>
     <label class="agent-provider-field" hidden>Provider<select name="provider"></select></label>
+    <p class="agent-settings-warning" id="agent-provider-warning" aria-live="polite" hidden></p>
     <label class="agent-account-field" hidden>Account<select name="accountId"></select></label>
     <label>Model<select name="model" required></select></label>
     <label>Effort<select name="reasoning_effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high (xhigh)</option><option value="max">Maximum</option></select></label>
@@ -33,6 +35,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
   const feedback = dialog.querySelector('[role="status"]');
   const effect = dialog.querySelector('.agent-settings-effect');
   const current = dialog.querySelector('.agent-settings-current');
+  const warning = dialog.querySelector('.agent-settings-warning');
   const providerField = form.elements.provider;
   const accountField = form.elements.accountId;
   const save = form.querySelector('[type="submit"]');
@@ -139,6 +142,20 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
     providerField.value = state.provider;
     dialog.querySelector('.agent-settings-provider').textContent = state.provider === 'codex' ? 'Codex'
       : state.provider === 'claude' ? 'Claude' : 'Claude Code';
+    const subscriptionOnly = state.agent.id === rootAgentId && state.provider !== 'codex' &&
+      state.claudeCode === 'connected' && !providerReady(state, 'claude');
+    warning.hidden = !subscriptionOnly;
+    warning.textContent = '';
+    if (subscriptionOnly) {
+      const terminalAccess = state.provider === 'claude'
+        ? 'Choose Claude Code for Root’s Terminal to use your subscription.'
+        : 'Your Claude subscription runs Root in Terminal.';
+      const talkAccess = providerReady(state, 'codex')
+        ? ' Talk and automatic teams can use ChatGPT. Add a Claude API account to use Claude there.'
+        : ' For Talk and automatic teams, connect ChatGPT or add a Claude API account in Accounts.';
+      warning.textContent = terminalAccess + talkAccess;
+      providerField.setAttribute('aria-describedby', warning.id);
+    } else providerField.removeAttribute('aria-describedby');
     accountField.closest('label').hidden = state.provider === 'claude-code';
     accountField.replaceChildren(new Option('Default connected account', ''));
     if (state.provider !== 'claude-code') {
@@ -236,6 +253,9 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       active = state; dirty = false; save.disabled = false; feedback.textContent = '';
       const report = local && managed;
       const localControls = local && editable && !managed;
+      warning.hidden = true;
+      warning.textContent = '';
+      providerField.removeAttribute('aria-describedby');
       terminal.disabled = !canOpenTerminal(agent);
       terminal.textContent = report ? 'Open worker report' : 'Open terminal';
       save.hidden = !editable || report;
