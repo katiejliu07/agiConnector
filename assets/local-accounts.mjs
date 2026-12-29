@@ -10,6 +10,9 @@ const link = field('account-login-url');
 const feedback = field('accounts-feedback');
 const claudeCodeTerminal = field('account-terminal');
 const claudeCodeStatus = field('claude-code-status');
+const claudeCodeAction = field('claude-code-connection');
+const openClaudeCode = field('open-claude-code');
+const claudeCodeDisconnects = new Set();
 const claudeCodeHosts = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com']);
 const labels = { chatgpt: 'ChatGPT', claude: 'Claude' };
 export const profileLabel = profile => profile.name === labels[profile.provider]
@@ -17,6 +20,7 @@ export const profileLabel = profile => profile.name === labels[profile.provider]
 let checking;
 let checkingClaudeCode;
 let accountBoard;
+let claudeCodeState;
 let working = false;
 let polling;
 let selected;
@@ -52,34 +56,69 @@ const claudeCodeLogin = terminalConnection(claudeCodeTerminal, field('account-te
   },
 });
 
+function cancelClaudeCodeCheck() {
+  checkingClaudeCode?.controller.abort();
+  checkingClaudeCode = undefined;
+}
+
+function renderClaudeCode(state) {
+  claudeCodeState = state;
+  const disconnecting = claudeCodeDisconnects.has(accountBoard);
+  claudeCodeStatus.textContent = disconnecting ? 'Disconnecting…' : ({
+    connected: 'Signed in', disconnected: 'Signed out', missing: 'Install Claude Code CLI',
+    unsupported: 'Update Claude Code CLI for Board profiles', unavailable: 'Could not check sign-in',
+  }[state] || '');
+  claudeCodeAction.textContent = state === 'connected' ? 'Disconnect' : 'Sign in with Claude';
+  claudeCodeAction.disabled = !accountBoard || !state || disconnecting;
+  openClaudeCode.disabled = !accountBoard || disconnecting;
+}
+
 export function setAccountsBoard(board) {
   if (accountBoard === board) return;
   if (selected?.claudeCode) closePanel();
-  checkingClaudeCode?.controller.abort();
-  checkingClaudeCode = undefined;
+  cancelClaudeCodeCheck();
   accountBoard = board;
-  claudeCodeStatus.textContent = '';
+  renderClaudeCode(undefined);
   feedback.textContent = '';
-  field('sign-in-claude-code').disabled = field('open-claude-code').disabled = !board;
   if (dialog.open && !field('accounts-panel').hidden) void refreshClaudeCode();
 }
 
 function refreshClaudeCode() {
-  if (!accountBoard) return;
+  if (!accountBoard || claudeCodeDisconnects.has(accountBoard)) return;
   if (checkingClaudeCode) return checkingClaudeCode.promise;
   const check = { controller: new AbortController() };
   checkingClaudeCode = check;
   check.promise = terminalRequest('/accounts/claude-code?board=' + encodeURIComponent(accountBoard), undefined,
     check.controller.signal).then(({ state }) => {
-    if (checkingClaudeCode !== check) return;
-    claudeCodeStatus.textContent = {
-      connected: 'Signed in', disconnected: 'Signed out', missing: 'Install Claude Code CLI',
-      unsupported: 'Update Claude Code CLI for Board profiles', unavailable: 'Could not check sign-in',
-    }[state];
+    if (checkingClaudeCode === check) renderClaudeCode(state);
   }, () => {
-    if (checkingClaudeCode === check) claudeCodeStatus.textContent = 'Could not check sign-in';
+    if (checkingClaudeCode === check) renderClaudeCode('unavailable');
   }).finally(() => { if (checkingClaudeCode === check) checkingClaudeCode = undefined; });
   return check.promise;
+}
+
+async function disconnectClaudeCode() {
+  const board = accountBoard;
+  closePanel();
+  cancelClaudeCodeCheck();
+  claudeCodeDisconnects.add(board);
+  renderClaudeCode(claudeCodeState);
+  feedback.textContent = '';
+  try {
+    const { state } = await terminalRequest('/accounts/claude-code/disconnect', { board });
+    if (accountBoard === board) {
+      renderClaudeCode(state);
+      feedback.textContent = 'Claude Code disconnected from this Board.';
+    }
+  } catch (error) {
+    if (accountBoard === board) feedback.textContent = error.message;
+  } finally {
+    claudeCodeDisconnects.delete(board);
+    if (accountBoard === board) {
+      renderClaudeCode(claudeCodeState);
+      void refreshClaudeCode();
+    }
+  }
 }
 
 async function request(path, body) {
@@ -230,8 +269,12 @@ function open(provider, profile, rename = false) {
 for (const provider of Object.keys(labels)) {
   field('add-' + provider + '-account').addEventListener('click', () => open(provider));
 }
-field('sign-in-claude-code').addEventListener('click', () => {
+claudeCodeAction.addEventListener('click', () => {
   if (!accountBoard || working || selected?.claudeCode) return;
+  if (claudeCodeState === 'connected') {
+    void disconnectClaudeCode();
+    return;
+  }
   closePanel();
   selected = { claudeCode: true };
   panel.hidden = claudeCodeTerminal.hidden = false;
@@ -241,7 +284,7 @@ field('sign-in-claude-code').addEventListener('click', () => {
   link.textContent = 'Open Claude sign-in page';
   void claudeCodeLogin.openDriver('claude-code-login', 'Claude Code sign-in', { board: accountBoard });
 });
-field('open-claude-code').addEventListener('click', () => {
+openClaudeCode.addEventListener('click', () => {
   dialog.close();
   field('boards-drawer').close();
   showDriverTerminal('claude-code', 'Claude Code');

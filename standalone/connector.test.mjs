@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -695,18 +695,24 @@ test('Claude Terminal keeps a multiline paste together until Enter', async t => 
   assert.deepEqual(sent, [{ provider: 'claude', text: 'first line\nsecond line', account: 'claude-profile' }]);
 });
 
-test('Claude Code sign-in, status and Terminal use an isolated profile for each Board', async t => {
+test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile for each Board', async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-claude-code-'));
   const saved = { AGICONNECTOR_CLAUDE_BIN: process.env.AGICONNECTOR_CLAUDE_BIN,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
   const launches = [];
+  const stopped = [];
   const terminal = createTerminals({
     state,
     resolveAccount() { assert.fail('Claude Code handles its own authentication'); },
     ask() { assert.fail('Claude Code handles its own messages'); },
     spawnTerminal(command, args, options) {
-      launches.push({ command, args, options });
-      return { onData() {}, onExit() {}, kill() {} };
+      const launch = { command, args, options };
+      launches.push(launch);
+      let finish;
+      return { onData() {}, onExit(callback) { finish = callback; }, kill() {
+        stopped.push(launch);
+        finish({ exitCode: 1 });
+      } };
     },
   });
   t.after(async () => {
@@ -723,7 +729,7 @@ test('Claude Code sign-in, status and Terminal use an isolated profile for each 
   process.env.ANTHROPIC_API_KEY = 'test-only';
   const machineProfile = join(state, 'machine-profile');
   await mkdir(machineProfile);
-  await writeFile(join(machineProfile, 'test-signed-in'), '');
+  await writeFile(join(machineProfile, 'test-signed-in'), 'machine login');
   process.env.CLAUDE_CONFIG_DIR = machineProfile;
   process.env.AGICONNECTOR_CLAUDE_BIN = join(state, 'not-installed.exe');
   assert.deepEqual(await terminal.claudeCodeStatus(spec.board), { state: 'missing' });
@@ -734,11 +740,16 @@ test('Claude Code sign-in, status and Terminal use an isolated profile for each 
   process.env.AGICONNECTOR_CLAUDE_BIN = process.execPath;
   const stub = join(state, 'auth');
   await writeFile(stub, `
+    const fs = require('node:fs');
     const configDirectory = process.env.CLAUDE_CONFIG_DIR;
     const marker = require('node:path').join(configDirectory, 'test-signed-in');
-    const loggedIn = require('node:fs').existsSync(marker);
-    console.log(JSON.stringify({ loggedIn, configDirectory }));
-    process.exitCode = loggedIn ? 0 : 1;
+    if (process.argv[2] === 'logout') {
+      fs.rmSync(marker, { force: true });
+    } else {
+      const loggedIn = fs.existsSync(marker);
+      console.log(JSON.stringify({ loggedIn, configDirectory }));
+      process.exitCode = loggedIn ? 0 : 1;
+    }
   `);
   assert.deepEqual(await terminal.claudeCodeStatus(spec.board), { state: 'disconnected' });
   const { session } = await terminal.start(spec);
@@ -762,7 +773,14 @@ test('Claude Code sign-in, status and Terminal use an isolated profile for each 
   assert.deepEqual(await terminal.claudeCodeStatus(spec.board), { state: 'connected' });
   assert.deepEqual(await terminal.claudeCodeStatus('MY-BOARD'), { state: 'disconnected' });
   await terminal.start({ ...loginSpec, board: 'MY-BOARD' });
-  assert.notEqual(launches[2].options.env.CLAUDE_CONFIG_DIR, profile);
+  const otherProfile = launches[2].options.env.CLAUDE_CONFIG_DIR;
+  assert.notEqual(otherProfile, profile);
+  await writeFile(join(otherProfile, 'test-signed-in'), '');
+
+  assert.deepEqual(await terminal.disconnectClaudeCode(spec.board), { state: 'disconnected' });
+  assert.deepEqual(stopped, launches.slice(0, 2));
+  assert.deepEqual(await terminal.claudeCodeStatus('MY-BOARD'), { state: 'connected' });
+  assert.equal(await readFile(join(machineProfile, 'test-signed-in'), 'utf8'), 'machine login');
 
   await writeFile(stub, 'console.log(JSON.stringify({ loggedIn: true }));');
   assert.deepEqual(await terminal.claudeCodeStatus('another-board'), { state: 'unsupported' });

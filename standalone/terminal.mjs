@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -73,9 +74,10 @@ async function claudeCodeProfile(state, board) {
     throw requestError(409, 'Claude Code needs a dedicated profile directory for this Board.');
   }
   const env = { ...terminalEnvironment(), CLAUDE_CONFIG_DIR: directory };
-  const { stdout } = await exec(command, ['auth', 'status'], {
+  const runAuth = action => exec(command, ['auth', action], {
     cwd: state, env, windowsHide: true, timeout: 5000, maxBuffer: 65536,
-  }).catch(error => {
+  });
+  const { stdout } = await runAuth('status').catch(error => {
     if (error.code === 1) return error;
     throw error;
   });
@@ -86,7 +88,7 @@ async function claudeCodeProfile(state, board) {
       await realpath(config).catch(() => undefined) !== directory) {
     throw requestError(422, 'Update Claude Code to a version that confirms the Board’s profile directory.');
   }
-  return { command, env, loggedIn: status.loggedIn };
+  return { command, env, runAuth, loggedIn: status.loggedIn };
 }
 
 async function claudeCodeStatus(state, board) {
@@ -104,6 +106,8 @@ async function claudeCodeStatus(state, board) {
 export function createTerminals({ state, resolveAccount, ask, spawnTerminal = spawn }) {
   const sessions = new Map();
   const known = new Map();
+  const claudeSessions = new Map();
+  const claudeDisconnects = new Set();
   let closed = false;
 
   function push(session, type, value) {
@@ -131,6 +135,33 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (!session || session.ended) return;
     try { session.process.kill(); }
     finally { end(session, exitCode); }
+  }
+
+  async function disconnectClaudeCode(board) {
+    requiredClaudeBoard(board);
+    if (claudeDisconnects.has(board)) throw requestError(409, 'Claude Code is already disconnecting for this Board.');
+    claudeDisconnects.add(board);
+    try {
+      const { runAuth } = await claudeCodeProfile(state, board);
+      const exits = [];
+      for (const [session, active] of claudeSessions) {
+        if (active.board !== board) continue;
+        exits.push(active.exit.promise);
+        stop(session, 1);
+      }
+      if (exits.length) {
+        await Promise.race([Promise.all(exits), once(AbortSignal.timeout(5000), 'abort').then(() => {
+          throw requestError(409, 'The Claude Code terminal is still closing. Try Disconnect again.');
+        })]);
+      }
+      try { await runAuth('logout'); }
+      catch { throw requestError(502, 'Claude Code could not sign out of this Board. Try again.'); }
+      const result = await claudeCodeStatus(state, board);
+      if (result.state !== 'disconnected') throw requestError(502, 'Could not confirm Claude Code signed out of this Board.');
+      return result;
+    } finally {
+      claudeDisconnects.delete(board);
+    }
   }
 
   function claudeTerminal(session, accountId) {
@@ -245,10 +276,11 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     if (!['shell', 'codex', 'claude', 'claude-code', 'claude-code-login'].includes(mode)) {
       throw requestError(400, 'Choose Local shell, ChatGPT, Claude, or Claude Code.');
     }
-    const board = mode === 'claude-code' || mode === 'claude-code-login'
-      ? requiredClaudeBoard(data?.board) : data?.board || 'local';
+    const nativeClaude = mode === 'claude-code' || mode === 'claude-code-login';
+    const board = nativeClaude ? requiredClaudeBoard(data?.board) : data?.board || 'local';
     const agent = data?.agent || 'driver';
     if (!allowedName.test(board) || !allowedName.test(agent)) throw requestError(400, 'Invalid Board or agent.');
+    if (nativeClaude && claudeDisconnects.has(board)) throw requestError(409, 'Wait for Claude Code to disconnect.');
     const key = [board, agent, mode].join('/');
     const existing = sessions.get(known.get(key));
     if (existing && !existing.ended && !data?.launchWithSettings) return { session: existing.id };
@@ -261,6 +293,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       throw requestError(503, 'Could not prepare the local terminal. Check the CLI and run npm ci in this checkout.');
     }
     if (closed) throw requestError(503, 'The backend is shutting down.');
+    if (nativeClaude && claudeDisconnects.has(board)) throw requestError(409, 'Wait for Claude Code to disconnect.');
     // Check for a session after filesystem or sign-in work. Spawn and register without yielding.
     const current = sessions.get(known.get(key));
     if (current && !current.ended && !data?.launchWithSettings) return { session: current.id };
@@ -272,7 +305,12 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       try { session.process = spawnTerminal(launch.command, launch.args, launch.options); }
       catch { throw requestError(503, 'Could not start the local terminal. Check the CLI and run npm ci in this checkout.'); }
       session.process.onData(value => push(session, 'output', value));
-      session.process.onExit(({ exitCode }) => end(session, exitCode));
+      if (nativeClaude) claudeSessions.set(session, { board, exit: Promise.withResolvers() });
+      session.process.onExit(({ exitCode }) => {
+        claudeSessions.get(session)?.exit.resolve();
+        claudeSessions.delete(session);
+        end(session, exitCode);
+      });
       if (mode === 'claude-code-login') session.expiry = setTimeout(() => stop(session, 1), 5 * 60 * 1000).unref();
     } else {
       session.process = claudeTerminal(session, profile.id);
@@ -286,6 +324,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
   return {
     start,
     claudeCodeStatus: board => claudeCodeStatus(state, board),
+    disconnectClaudeCode,
     watch(key, read) {
       const existing = sessions.get(known.get(key));
       if (existing) return { session: existing.id, readOnly: true, report: true };

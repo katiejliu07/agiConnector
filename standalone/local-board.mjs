@@ -131,6 +131,10 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
       requiredMethod('GET');
       return send(terminals.claudeCodeStatus(url.searchParams.get('board')));
     }
+    if (terminalRoute === '/accounts/claude-code/disconnect') {
+      const data = await payload();
+      return send(terminals.disconnectClaudeCode(data?.board));
+    }
     if (terminalRoute === '/accounts' && !write) {
       const available = await profiles();
       const equivalent = { connected: 'connected', connecting: 'signed_out', disconnected: 'signed_out', missing: 'unavailable' };
