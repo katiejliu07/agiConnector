@@ -57,6 +57,7 @@
   overflow: auto;
 }
 .agent-terminal-overview .agent-minimap { position: static; width: 100%; box-shadow: none; }
+.agent-terminal-parent { width: 100%; margin-bottom: 6px; overflow-wrap: anywhere; }
 @media (min-width: 801px) and (max-width: 1450px) {
   #terminal-layout-picker:has(#open-agent-terminals:not([hidden])) { top: calc(var(--dock-inset) + var(--chrome-size) + 5px); }
   body:not(.isolated-workspace) .terminal-pane[data-top-row] {

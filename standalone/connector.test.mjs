@@ -904,6 +904,110 @@ test('Root plans complementary worker angles and preserves both reports in synth
   assert.deepEqual(run.workers.map(worker => teams.worker('tips-test', run.id, worker.id).result), [subject, body]);
 });
 
+test('Root delegates to a hierarchy, with scoped handoffs and reports through direct parents', async t => {
+  const db = new DatabaseSync(':memory:');
+  const root = { id: 'root', provider: 'chatgpt', name: 'ChatGPT', state: 'connected' };
+  const claude = { id: 'research', provider: 'claude', name: 'Research Claude', state: 'connected' };
+  const profiles = [root, claude];
+  const request = 'Set up a hierarchy to review the CSV import. Use Research Claude for the Researcher and its branch.';
+  const plan = [{ title: 'Researcher', task: 'Check the schema.', accountId: claude.id, subagents: [
+    { title: 'Analyst', task: 'Review columns.', subagents: [{ title: 'Sampler', task: 'Inspect the examples.' }] },
+  ] }, { title: 'Coder', task: 'Check the parsing plan.' }, { title: 'Thinker', task: 'Check the assumptions.' }];
+  const researchDone = Promise.withResolvers();
+  const teams = createTeams({ db, profileList: async () => profiles,
+    resolveAccount: async (_provider, id) => profiles.find(profile => profile.id === id) || root,
+    async ask(provider, messages, _signal, options) {
+      if (options.instructions) {
+        const [, ticket] = /"ticket":"([a-f0-9]{32})"/.exec(options.instructions);
+        if (!options.instructions.includes('Return only the team plan or clarification JSON')) return 'I can set up a team.';
+        assert.match(options.instructions, /"subagents"/);
+        return JSON.stringify({ ticket, action: 'run_team', objective: 'Review the CSV import', totalWorkers: 3, workers: plan });
+      }
+      const thread = typeof messages === 'function' ? messages() : messages;
+      const prompt = thread.at(-1).content;
+      if (prompt.startsWith('Act as Root. Integrate')) {
+        assert(thread.some(turn => turn.content === 'Earlier private Root context.'));
+        assert.match(prompt, /Research branch findings/);
+        assert.match(prompt, /Parsing findings/);
+        assert.match(prompt, /Assumption findings/);
+        assert.doesNotMatch(prompt, /Leaf-only finding|Analyst findings/);
+        return 'Combined Root answer';
+      }
+      if (provider === 'claude') {
+        assert.equal(options.accountId, claude.id);
+        assert.equal(thread.length, 1);
+      }
+      if (prompt.includes('Role: Researcher')) {
+        if (prompt.includes('Prepare a short handoff')) return JSON.stringify({ w2: 'Check header aliases.' });
+        assert.match(prompt, /Analyst findings/);
+        assert.doesNotMatch(prompt, /Leaf-only finding/);
+        researchDone.resolve();
+        return 'Research branch findings';
+      }
+      if (prompt.includes('Role: Analyst')) {
+        assert.match(prompt, /^Researcher assigned/);
+        assert.match(prompt, /Review columns\.[\s\S]+Check header aliases/);
+        if (prompt.includes('Prepare a short handoff')) return JSON.stringify({ w3: 'Use the second example.' });
+        assert.match(prompt, /Leaf-only finding/);
+        return 'Analyst findings';
+      }
+      if (prompt.includes('Role: Sampler')) {
+        assert.match(prompt, /^Analyst assigned/);
+        assert.match(prompt, /Use the second example/);
+        assert(!thread.some(turn => turn.content === 'Earlier private Root context.'));
+        return 'Leaf-only finding';
+      }
+      if (prompt.includes('Role: Coder')) {
+        await researchDone.promise;
+        return 'Parsing findings';
+      }
+      assert.match(prompt, /Role: Thinker/);
+      return 'Assumption findings';
+    },
+  });
+  t.after(() => { teams.close(); db.close(); });
+  const signal = new AbortController().signal;
+  const context = [{ role: 'user', content: 'Earlier private Root context.' }, { role: 'assistant', content: 'Understood.' },
+    { role: 'user', content: request }];
+  const decision = await teams.decide('chatgpt', context, signal, { accountId: root.id }, false);
+  assert.equal(await teams.run({ ...decision, board: 'hierarchy', rootProvider: 'chatgpt', rootAccount: root.id, context, signal }),
+    'Combined Root answer');
+  const [run] = teams.roster('hierarchy');
+  assert.deepEqual(run.workers.map(({ title, parent }) => [title, parent]), [
+    ['Researcher', undefined], ['Analyst', 'w1'], ['Sampler', 'w2'], ['Coder', undefined], ['Thinker', undefined],
+  ]);
+  assert(run.workers.every(worker => worker.status === 'done'));
+  assert.equal(teams.worker('hierarchy', run.id, 'w3').account, claude.name);
+  assert.match(teams.worker('hierarchy', run.id, 'w3').task, /Use the second example/);
+  assert.throws(() => teams.worker('another-board', run.id, 'w3'), { status: 404 });
+});
+
+test('stopping a hierarchy cancels a lead’s briefing and its queued descendants', async t => {
+  const db = new DatabaseSync(':memory:');
+  const profile = { id: 'root', provider: 'chatgpt', name: 'ChatGPT', state: 'connected' };
+  const controller = new AbortController();
+  const ready = Promise.withResolvers();
+  let asks = 0;
+  const teams = createTeams({ db, profileList: async () => [profile], resolveAccount: async () => profile,
+    async ask(_provider, messages, signal) {
+      asks++;
+      assert.match(messages().at(-1).content, /Prepare a short handoff/);
+      ready.resolve();
+      await delay(30000, undefined, { signal });
+    },
+  });
+  t.after(() => { controller.abort(); teams.close(); db.close(); });
+  const supplied = teams.prepare([{ title: 'Lead', task: 'Run the check.', subagents: [{ title: 'Reviewer', task: 'Review the data.' }] }]);
+  const run = teams.run({ board: 'stop-tree', objective: 'Checking', supplied, rootProvider: 'chatgpt',
+    context: [{ role: 'user', content: '/team Checking' }], signal: controller.signal });
+  await ready.promise;
+  assert.deepEqual(teams.roster('stop-tree')[0].workers.map(worker => worker.status), ['running', 'queued']);
+  controller.abort();
+  await assert.rejects(run, { name: 'AbortError' });
+  assert.equal(asks, 1);
+  assert.deepEqual(teams.roster('stop-tree')[0].workers.map(worker => worker.status), ['stopped', 'stopped']);
+});
+
 test('larger teams run without a slot cap, retain provider errors, and stop together', { timeout: 15000 }, async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-large-team-'));
   const release = Promise.withResolvers();

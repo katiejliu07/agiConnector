@@ -6,11 +6,23 @@ export function agentTerminals(container, onSelect) {
   const pane = container.querySelector('.terminal-pane');
   const status = pane.querySelector('.terminal-session-status');
   const overview = container.querySelector('.agent-terminal-overview');
+  const parentButton = overview.querySelector('.agent-terminal-parent');
   const map = agentMinimap(overview, onSelect);
   let agents = new Map();
   let board;
   let selected;
   const connection = terminalConnection(pane, status);
+
+  const parentOfSelection = () => agents.get(agents.get(selected)?.values?.agent_parent);
+  function showParent() {
+    const parent = parentOfSelection();
+    parentButton.hidden = !parent;
+    parentButton.textContent = parent ? 'Go to ' + (parent.title || 'parent agent') : '';
+  }
+  parentButton.addEventListener('click', () => {
+    const parent = parentOfSelection();
+    if (parent) onSelect(parent.id);
+  });
 
   function select(id, savedSettings, context) {
     const agent = agents.get(id);
@@ -20,6 +32,7 @@ export function agentTerminals(container, onSelect) {
     pane.hidden = false;
     pane.setAttribute('aria-label', agent.title || 'Agent terminal');
     map.selection(id);
+    showParent();
     return connection.open(board, agent, true, savedSettings, context, true);
   }
 
@@ -29,6 +42,7 @@ export function agentTerminals(container, onSelect) {
     container.removeAttribute('data-agent-selected');
     connection.clear();
     map.selection(undefined);
+    showParent();
   }
 
   function setBoard(key, model, frame) {
@@ -37,6 +51,7 @@ export function agentTerminals(container, onSelect) {
     board = key;
     const links = model.items.filter(item => item.kind === 'arrow' && agents.has(item.from) && agents.has(item.to));
     map.board({ ...model, items: [...agents.values(), ...links] }, key, frame);
+    showParent();
   }
 
   return { setBoard, select, overview: clear, dashboard: map.dashboard, hasTeam: () => agents.size > 1 };

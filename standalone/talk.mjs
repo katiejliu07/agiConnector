@@ -3,7 +3,7 @@ import { profileModels } from '../assets/local-models.mjs';
 import { withoutTaskAcknowledgment } from '../assets/task-acknowledgment.mjs';
 import { createDotContext, mainContextInstructions } from './dot-context.mjs';
 import { requestError } from './providers.mjs';
-import { teamGoal } from './teams.mjs';
+import { teamGoal, teamHierarchyRequested } from './teams.mjs';
 
 const persona = { codex: 'chatgpt', claude: 'claude' };
 const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -141,13 +141,14 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         const { signal } = controller;
         const notes = dotContext.pending(dot);
         const explicit = dot.id === 'primary' && teamGoal(next.text);
-        const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
+        const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null'),
+          hierarchy: teamHierarchyRequested(next.text) }
           : dot.id === 'primary' && !peer.reference
             ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue || notes.length), next.text) : {};
         if (decision.objective) {
           answer = await teams.run({
             board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers,
-            requiredWorkers: decision.requiredWorkers,
+            requiredWorkers: decision.requiredWorkers, hierarchy: decision.hierarchy,
             choices: decision.choices, rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
             rootModel: dot.model, context, signal,
           });
