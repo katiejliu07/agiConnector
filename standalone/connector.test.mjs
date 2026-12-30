@@ -551,8 +551,14 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
 
   const board = '/superintellegence/api/board-workers/boards/team-test';
   const talk = board + '/talk';
+  const uploadPath = board + '/files/uploads';
+  const reviewSource = 'function distance(meters, seconds) { return meters * seconds; }';
+  const sourceUpload = (await call(uploadPath, { client_id: randomUUID().replaceAll('-', ''),
+    name: 'distance.js', size: Buffer.byteLength(reviewSource), mime: 'text/plain' })).upload;
+  await call(uploadPath + '/' + sourceUpload.id + '/chunks', { offset: 0, data: Buffer.from(reviewSource).toString('base64') });
+  const sourceFile = (await call(uploadPath + '/' + sourceUpload.id + '/complete', {})).file;
   await call(dotSettings, { model: 'account:' + root, effort: 'medium' });
-  const body = { client_id: randomUUID(), text: '/team Review the dataset', team: [
+  const body = { client_id: randomUUID(), text: '/team Review the dataset', attachments: [sourceFile.id], team: [
     { title: 'Data pipeline', task: 'Review how the dataset is ingested.' },
     { title: 'Physics', task: 'Review physical units.', accountId: claudeB },
   ] };
@@ -582,6 +588,8 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   assert.equal(synthesis.accountId, root);
   assert.equal(synthesis.directory, join(state, 'profiles', root));
   assert.match(synthesis.prompt, /Codex worker report/);
+  assert(synthesis.prompt.includes('Original request and supplied material:\n' + body.text + '\n\n[Attachment: distance.js]\n' + reviewSource));
+  assert.match(synthesis.prompt, /independently check the source across the requested scope/);
   const connection = await call(terminal, { board: 'team-test', run: run.id, worker: 'w2' });
   assert.equal(connection.readOnly, true);
   const output = await fetch(origin + terminal + '/' + connection.session + '/output', { headers: { 'X-Connector-Session': sessionToken } });
@@ -602,7 +610,6 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
 
   const source = Buffer.from('shot,temperature_kelvin\n15,7450\n');
-  const uploadPath = board + '/files/uploads';
   const { upload } = await call(uploadPath, { client_id: randomUUID().replaceAll('-', ''),
     name: 'observations.csv', size: source.length, mime: 'text/csv' });
   await call(uploadPath + '/' + upload.id + '/chunks', { offset: 0, data: source.toString('base64') });
@@ -915,6 +922,7 @@ test('Root delegates to a hierarchy, with scoped handoffs and reports through di
   const claude = { id: 'research', provider: 'claude', name: 'Research Claude', state: 'connected' };
   const profiles = [root, claude];
   const request = 'Set up a hierarchy to review the CSV import. Use Research Claude for the Researcher and its branch.';
+  const suppliedMaterial = request + '\n\n[Attachment: sample.csv]\ncount,unit\n1,meter\n2,second';
   const plan = [{ title: 'Researcher', task: 'Check the schema.', accountId: claude.id, subagents: [
     { title: 'Analyst', task: 'Review columns.', subagents: [{ title: 'Sampler', task: 'Inspect the examples.' }] },
   ] }, { title: 'Coder', task: 'Check the parsing plan.' }, { title: 'Thinker', task: 'Check the assumptions.' }];
@@ -926,12 +934,15 @@ test('Root delegates to a hierarchy, with scoped handoffs and reports through di
         const [, ticket] = /"ticket":"([a-f0-9]{32})"/.exec(options.instructions);
         if (!options.instructions.includes('Return only the team plan or clarification JSON')) return 'I can set up a team.';
         assert.match(options.instructions, /"subagents"/);
+        assert.match(options.instructions, /does not leave coverage gaps/);
         return JSON.stringify({ ticket, action: 'run_team', objective: 'Review the CSV import', totalWorkers: 3, workers: plan });
       }
       const thread = typeof messages === 'function' ? messages() : messages;
       const prompt = thread.at(-1).content;
       if (prompt.startsWith('Act as Root. Integrate')) {
         assert(thread.some(turn => turn.content === 'Earlier private Root context.'));
+        assert(prompt.includes(suppliedMaterial));
+        assert.match(prompt, /add any findings the workers overlooked/);
         assert.match(prompt, /Research branch findings/);
         assert.match(prompt, /Parsing findings/);
         assert.match(prompt, /Assumption findings/);
@@ -945,6 +956,7 @@ test('Root delegates to a hierarchy, with scoped handoffs and reports through di
       if (prompt.includes('Role: Researcher')) {
         if (prompt.includes('Prepare a short handoff')) return JSON.stringify({ w2: 'Check header aliases.' });
         assert.match(prompt, /Analyst findings/);
+        assert.match(prompt, /check their findings against the supplied material/);
         assert.doesNotMatch(prompt, /Leaf-only finding/);
         researchDone.resolve();
         return 'Research branch findings';
@@ -959,6 +971,7 @@ test('Root delegates to a hierarchy, with scoped handoffs and reports through di
       if (prompt.includes('Role: Sampler')) {
         assert.match(prompt, /^Analyst assigned/);
         assert.match(prompt, /Use the second example/);
+        assert.match(prompt, /also report well-supported findings elsewhere/);
         assert(!thread.some(turn => turn.content === 'Earlier private Root context.'));
         return 'Leaf-only finding';
       }
@@ -975,7 +988,8 @@ test('Root delegates to a hierarchy, with scoped handoffs and reports through di
   const context = [{ role: 'user', content: 'Earlier private Root context.' }, { role: 'assistant', content: 'Understood.' },
     { role: 'user', content: request }];
   const decision = await teams.decide('chatgpt', context, signal, { accountId: root.id }, false);
-  assert.equal(await teams.run({ ...decision, board: 'hierarchy', rootProvider: 'chatgpt', rootAccount: root.id, context, signal }),
+  const reviewContext = [...context.slice(0, -1), { role: 'user', content: suppliedMaterial }];
+  assert.equal(await teams.run({ ...decision, board: 'hierarchy', rootProvider: 'chatgpt', rootAccount: root.id, context: reviewContext, signal }),
     'Combined Root answer');
   const [run] = teams.roster('hierarchy');
   assert.deepEqual(run.workers.map(({ title, parent }) => [title, parent]), [
