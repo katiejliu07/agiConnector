@@ -2,6 +2,7 @@ import { agentMinimap } from './agent-minimap.mjs';
 import { isAgent, rootAgentId } from './model.mjs';
 import { workspaceModeTabs } from './workspace-ui.mjs';
 import { terminalConnection } from './terminal-connection.mjs';
+import { agentTerminals } from './agent-terminals.mjs';
 
 const tabs = workspaceModeTabs();
 const picker = document.getElementById('terminal-layout-picker');
@@ -11,6 +12,12 @@ const terminal = document.getElementById('terminal-view');
 const devices = document.getElementById('devices-view');
 const devicesButton = document.getElementById('open-devices');
 const grid = document.getElementById('terminal-panes');
+const agentView = document.getElementById('agent-terminals');
+const agentButton = document.getElementById('open-agent-terminals');
+const contextDialog = document.getElementById('terminal-context-dialog');
+const contextDraft = document.getElementById('terminal-context-draft');
+const contextStatus = document.getElementById('terminal-context-status');
+const team = agentTerminals(agentView, id => id === rootAgentId && openRootContext ? openRootContext() : team.select(id));
 const layouts = {
   single: [1, 1, 'Full screen'], columns: [2, 1, 'Left / right'], rows: [1, 2, 'Top / bottom'],
   three: [3, 1, 'Three columns'], four: [2, 2, 'Four panes'], six: [3, 2, 'Six panes']
@@ -30,7 +37,26 @@ let canCloseInDashboard;
 let boardId;
 let panes = [];
 let driver;
+let terminalMode;
+let openRootContext;
 const assignments = new Map();
+
+function showTerminalMode(mode) {
+  terminalMode = mode;
+  const agents = !driver && (mode === 'agents' || (!mode && team.hasTeam()));
+  grid.hidden = agents;
+  agentView.hidden = !agents;
+  agentButton.setAttribute('aria-pressed', String(agents));
+}
+
+export function setRootContextAction(action) {
+  openRootContext = action;
+}
+
+agentButton.addEventListener('click', () => {
+  showTerminalMode('agents');
+  team.overview();
+});
 function terminalAssignments() {
   if (!boardId || !driver?.assignmentKey) return assignments.get(boardId);
   const key = driver.assignmentKey();
@@ -70,6 +96,11 @@ export function setTerminalBoard(board, key, frame, canClose) {
   boardItems = board.items;
   boardModel = board;
   boardId = key;
+  if (!driver) {
+    if (changed && contextDialog.open) contextDialog.close();
+    team.setBoard(key, boardItems);
+    showTerminalMode(changed ? undefined : terminalMode);
+  }
   const assigned = terminalAssignments();
   for (const [index, pane] of panes.entries()) {
     const removed = assigned?.[index]?.id && !agents.has(assigned[index].id);
@@ -115,7 +146,7 @@ function terminalPane(row, column, index) {
     restore() {
       const assigned = terminalAssignments()?.[index];
       if (driverModes.has(assigned?.mode)) openDriver(assigned.mode, assigned.name);
-      else if (!assigned && !driver && index === 0 && !terminal.hidden) openDriver('shell', 'Local shell');
+      else if (!assigned && !driver && index === 0 && !terminal.hidden && agentView.hidden) openDriver('shell', 'Local shell');
       else choose(assigned?.id, false, assigned?.savedSettings, assigned?.withContext);
     },
     dispose: () => driver ? connection.closeRemote() : connection.clear()
@@ -124,10 +155,12 @@ function terminalPane(row, column, index) {
 
 export function useDriverTerminal(transport) {
   driver = transport;
+  showTerminalMode();
   renderLayout(true);
 }
 
 export function showDriverTerminal(mode, name, { paste } = {}) {
+  showTerminalMode('panes');
   const tab = tabs.find(item => item.id === 'terminal-tab');
   if (tab) openView(tab, undefined, false);
   return panes[0]?.openDriver(mode, name, undefined, paste);
@@ -140,13 +173,15 @@ export function hasTerminalSelection() {
 }
 
 export function showAgentTerminal(agentId, savedSettings = false, context) {
+  const useAgents = !driver;
+  showTerminalMode(useAgents ? 'agents' : 'panes');
   const tab = tabs.find(tab => tab.getAttribute('aria-controls') === 'terminal-view');
   if (tab && tab.getAttribute('aria-selected') !== 'true') openView(tab, agentId);
+  if (useAgents) return team.select(agentId, savedSettings, context);
   return panes[0]?.choose(agentId, true, savedSettings, context);
 }
 
-export function showRootTerminalWithContext(conversation) {
-  if (conversation.boardId !== boardId || !boardItems.some(item => item.id === rootAgentId)) return;
+function formatBoardContext(conversation) {
   const agents = new Map(boardItems.filter(isAgent).map(agent => [agent.id, agent]));
   const roster = [...agents.values()].map(agent => {
     const values = agent.values || {};
@@ -164,13 +199,40 @@ export function showRootTerminalWithContext(conversation) {
   const agentsText = roster.join('\n');
   const talkText = messages.join('\n\n') || 'No messages yet.';
   // Keep the newest messages within the CLI's command-line size budget.
-  const context = [`Board: ${boardModel.name}`, 'Dashboard agents\n' +
+  return [`Board: ${boardModel.name}`, 'Dashboard agents\n' +
     (agentsText.length <= 3000 ? agentsText : agentsText.slice(0, 3000) + '\n[More agents on the Dashboard]'),
     `Recent Talk with ${conversation.name}\n\n` +
     (talkText.length <= 9500 ? talkText : '[Earlier text omitted]\n' + talkText.slice(-9500))]
     .join('\n\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ' ');
-  return showAgentTerminal(rootAgentId, false, context);
 }
+
+export function showRootTerminalWithContext(conversation) {
+  if (conversation.boardId !== boardId || !boardItems.some(item => item.id === rootAgentId)) return;
+  return showAgentTerminal(rootAgentId, false, formatBoardContext(conversation));
+}
+
+export function showTerminalContextToCopy(conversation) {
+  if (conversation.boardId !== boardId) return;
+  contextDraft.value = formatBoardContext(conversation);
+  contextStatus.textContent = '';
+  if (!contextDialog.open) contextDialog.showModal();
+}
+
+document.getElementById('copy-board-context').addEventListener('click', async () => {
+  const draft = contextDraft.value;
+  try {
+    await navigator.clipboard.writeText(draft);
+    if (draft === contextDraft.value) contextStatus.textContent = 'Context copied.';
+  } catch {
+    if (draft !== contextDraft.value) return;
+    contextDraft.focus();
+    contextDraft.select();
+    contextStatus.textContent = 'Use your copy shortcut to copy the selected context.';
+  }
+});
+contextDialog.addEventListener('close', () => {
+  if (!contextDialog.open) contextDraft.value = '';
+});
 
 function layoutIcon(columns, rows) {
   let dividers = rows === 2 ? 'M3 12h18' : '';
@@ -218,6 +280,8 @@ picker.addEventListener('keydown', event => {
 options.addEventListener('click', event => {
   const choice = event.target.closest('[data-layout]');
   if (!choice) return;
+  showTerminalMode('panes');
+  if (!driver && !hasTerminalSelection()) panes[0]?.openDriver('shell', 'Local shell');
   if (layout !== choice.dataset.layout) {
     layout = choice.dataset.layout;
     drag = undefined;
@@ -253,7 +317,7 @@ function openView(selected, agentId, startLocalShell = true) {
   else devicesButton.removeAttribute('aria-current');
   picker.hidden = terminal.hidden;
   if (picker.hidden) showOptions(false);
-  else if (startLocalShell && !agentId && !driver && !hasTerminalSelection()) panes[0]?.openDriver('shell', 'Local shell');
+  else if (startLocalShell && !agentId && !driver && agentView.hidden && !hasTerminalSelection()) panes[0]?.openDriver('shell', 'Local shell');
   window.dispatchEvent(new CustomEvent('board:viewchange', { detail: { view, agentId } }));
 }
 

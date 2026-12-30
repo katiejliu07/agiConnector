@@ -474,9 +474,9 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     return current.job;
   }
 
-  async function continueInTerminal() {
+  async function continueInTerminal(useContext = openRootWithContext) {
     const id = boardId();
-    if (!id || !openRootWithContext) return;
+    if (!id || !useContext) return;
     if (!state) await dots.refresh();
     const owner = state;
     if (!owner || owner.id !== id || boardId() !== id) return;
@@ -494,7 +494,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
         text: visibleMessageText(message),
         files: (message.attachments || []).map(file => file.name).filter(Boolean),
       }));
-    return openRootWithContext({ boardId: id, name: owner.name, messages });
+    return useContext({ boardId: id, name: owner.name, messages });
   }
 
   async function sendPending(owner) {

@@ -488,6 +488,21 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   assert.equal(connection.readOnly, true);
   const output = await fetch(origin + terminal + '/' + connection.session + '/output', { headers: { 'X-Connector-Session': sessionToken } });
   assert.match(await output.text(), /Claude worker report/);
+  const workerChat = { board: 'team-test', run: run.id, worker: 'w2', workerChat: true };
+  const [physics, pipeline] = await Promise.all([call(terminal, workerChat), call(terminal, { ...workerChat, worker: 'w1' })]);
+  assert.notEqual(physics.session, pipeline.session);
+  assert.notEqual(physics.session, connection.session);
+  assert.deepEqual(await call(terminal, workerChat), physics);
+  await call(terminal, { ...workerChat, board: 'other-board' }, 404);
+  await Promise.all([
+    call(terminal + '/' + physics.session + '/input', { data: 'Explain the units again.\r' }),
+    call(terminal + '/' + pipeline.session + '/input', { data: 'Explain ingestion again.\r' }),
+  ]);
+  const replies = await until(() => calls.filter(call => call.prompt.startsWith('Continue as this Board worker')), rows => rows.length === 2);
+  assert.equal(replies.find(call => call.prompt.includes('Explain the units again.')).accountId, claudeB);
+  assert.match(replies.find(call => call.accountId === claudeB).prompt, /Review physical units/);
+  assert.equal(replies.find(call => call.prompt.includes('Explain ingestion again.')).accountId, root);
+  assert.match(replies.find(call => call.accountId === root).prompt, /Review how the dataset is ingested/);
   assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
 
   const source = Buffer.from('shot,temperature_kelvin\n15,7450\n');

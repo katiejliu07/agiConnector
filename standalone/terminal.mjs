@@ -13,6 +13,8 @@ const allowedName = /^[a-zA-Z0-9_-]{1,80}$/;
 const terminalSize = (value, maximum) => Number.isInteger(value) && value >= 2 && value <= maximum;
 const exec = promisify(execFile);
 const connection = session => ({ session: session.id, ...(session.windowsPty && { windowsPty: true }) });
+const terminalText = value => String(value).replace(/\r\n?/g, '\n')
+  .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').replace(/\n/g, '\r\n');
 const baseEnvironment = new Set([
   'path', 'home', 'userprofile', 'appdata', 'localappdata', 'programdata', 'systemroot', 'windir',
   'comspec', 'tmp', 'temp', 'tmpdir', 'lang', 'lc_all', 'shell', 'user', 'logname',
@@ -165,13 +167,13 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     }
   }
 
-  function claudeTerminal(session, accountId, model, boardContext) {
+  function messageTerminal(session, reply, boardContext) {
     let history = [];
     let buffer = '';
     let pasting = false;
     let active;
     const prompt = () => push(session, 'output', '\r\n> ');
-    push(session, 'output', '\x1b[?2004hClaude · local account terminal\r\n');
+    push(session, 'output', '\x1b[?2004h');
     prompt();
     async function send(text) {
       const controller = new AbortController();
@@ -183,12 +185,12 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
         while (messages.length > 1 && messages.reduce((sum, turn) => sum + turn.content.length, 0) > 30000) {
           messages.splice(0, 2);
         }
-        const answer = await ask('claude', messages, controller.signal, { accountId, model });
+        const answer = await reply(messages, controller.signal);
         boardContext = undefined;
         history = [...messages, { role: 'assistant', content: answer }];
-        if (!session.ended) push(session, 'output', '\r\n' + answer.replace(/\r?\n/g, '\r\n') + '\r\n');
+        if (!session.ended) push(session, 'output', '\r\n' + terminalText(answer) + '\r\n');
       } catch (error) {
-        if (!session.ended) push(session, 'output', '\r\n' + (controller.signal.aborted ? 'Stopped.' : error.message) + '\r\n');
+        if (!session.ended) push(session, 'output', '\r\n' + terminalText(controller.signal.aborted ? 'Stopped.' : error.message) + '\r\n');
       } finally {
         active = undefined;
         if (!session.ended) prompt();
@@ -196,7 +198,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     }
     return {
       resize() {},
-      kill() { active?.abort(); end(session, 0); },
+      kill() { active?.abort(); end(session, 0); }, prompt,
       write(value) {
         if (value === '\x03') {
           active?.abort();
@@ -207,7 +209,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
         }
         if (active) return;
         const input = value.replace(/\r\n/g, '\r');
-        for (const char of input.match(/\x1b\[2(?:00|01)~|./gsu) || []) {
+        for (const char of input.match(/\x1b\[[0-?]*[ -/]*[@-~]|\x1bO.|./gsu) || []) {
           if (char === '\x1b[200~') {
             pasting = true;
           } else if (char === '\x1b[201~') {
@@ -320,7 +322,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     // Check for a session after filesystem or sign-in work. Spawn and register without yielding.
     const current = sessions.get(known.get(key));
     if (reusable(current)) return connection(current);
-    if ([...sessions.values()].filter(session => session !== current && !session.ended).length >= 20) {
+    if ([...sessions.values()].filter(session => session !== current && !session.workerChat && !session.ended).length >= 20) {
       throw requestError(429, 'Close a terminal before opening another.');
     }
     const session = { id: randomUUID(), key, contextHash, streams: new Set(), buffer: '', windowsPty: Boolean(launch && process.platform === 'win32') };
@@ -336,7 +338,9 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       });
       if (mode === 'claude-code-login') session.expiry = setTimeout(() => stop(session, 1), 5 * 60 * 1000).unref();
     } else {
-      session.process = claudeTerminal(session, profile.id, settings?.model, context);
+      push(session, 'output', 'Claude · local account terminal\r\n');
+      session.process = messageTerminal(session, (messages, signal) =>
+        ask('claude', messages, signal, { accountId: profile.id, model: settings?.model }), context);
     }
     known.set(key, session.id);
     sessions.set(session.id, session);
@@ -348,13 +352,18 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     start,
     claudeCodeStatus: board => claudeCodeStatus(state, board),
     disconnectClaudeCode,
-    watch(key, read) {
+    watch(key, read, reply) {
       const existing = sessions.get(known.get(key));
-      if (existing) return { session: existing.id, readOnly: true, report: true };
-      if ([...sessions.values()].filter(session => !session.ended).length >= 20) throw requestError(429, 'Close a terminal before opening another.');
       const worker = read();
-      const session = { id: randomUUID(), key, streams: new Set(), buffer: '', readOnly: true };
-      const line = value => push(session, 'output', String(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').replace(/\n/g, '\r\n') + '\r\n');
+      if (reply && worker.closed) throw requestError(409, 'This worker is closed.');
+      if (existing && (!reply || !existing.ended)) {
+        return { session: existing.id, ...(!reply && { readOnly: true, report: true }) };
+      }
+      if (!reply && [...sessions.values()].filter(session => !session.workerChat && !session.ended).length >= 20) {
+        throw requestError(429, 'Close a terminal before opening another.');
+      }
+      const session = { id: randomUUID(), key, streams: new Set(), buffer: '', readOnly: !reply, workerChat: Boolean(reply) };
+      const line = value => push(session, 'output', terminalText(value) + '\r\n');
       let previous;
       let timer;
       function finish(code) { clearInterval(timer); end(session, code); }
@@ -363,15 +372,23 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
         previous = value.status;
         line('\nStatus: ' + value.status);
         if (value.result || value.error) line(value.result || value.error);
-        if (!['queued', 'running'].includes(value.status)) finish(value.status === 'done' ? 0 : 1);
+        if (!['queued', 'running'].includes(value.status)) {
+          clearInterval(timer);
+          if (!reply) finish(value.status === 'done' ? 0 : 1);
+        }
+        session.process.prompt?.();
       }
       session.process = { kill: () => finish(0) };
       sessions.set(session.id, session);
       known.set(key, session.id);
       line(worker.title + ' · ' + worker.account + '\n\n' + worker.task);
       update(worker);
-      if (!session.ended) timer = setInterval(() => update(read()), 500).unref();
-      return { session: session.id, readOnly: true, report: true };
+      if (reply) {
+        const process = messageTerminal(session, reply);
+        session.process = { ...process, kill() { clearInterval(timer); process.kill(); } };
+      }
+      if (['queued', 'running'].includes(worker.status)) timer = setInterval(() => update(read()), 500).unref();
+      return { session: session.id, ...(!reply && { readOnly: true, report: true }) };
     },
     handle(req, res, id, action, data) {
       const session = sessions.get(id);

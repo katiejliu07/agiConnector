@@ -91,6 +91,8 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
   const rosterWorkers = db.prepare('SELECT id,title,provider,account_name,state,closed,model ' + teamOrder);
   const reportRows = db.prepare('SELECT title,state,substr(result,1,4500) AS result,error ' + teamOrder);
   const updateWorker = db.prepare('UPDATE team_workers SET state=?,result=?,error=? WHERE run=? AND id=?');
+  const workerOnBoard = db.prepare(`SELECT worker.*, team.objective FROM team_workers worker JOIN team_runs team ON team.id=worker.run
+    WHERE team.board=? AND worker.run=? AND worker.id=?`);
   let closed = false;
   const publicWorker = (row, details = false) => ({
     id: row.id, title: row.title, provider: boardProviders[row.provider],
@@ -98,6 +100,12 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
     current_settings_confirmed: true, closed: Boolean(row.closed),
     ...(details && { task: row.task, result: row.result, error: row.error }),
   });
+
+  function requireWorker(board, run, id) {
+    const row = workerOnBoard.get(board, run, id);
+    if (!row) throw requestError(404, 'Worker unavailable on this Board.');
+    return row;
+  }
 
   async function checkAccounts(plan) {
     const selected = plan.filter(worker => worker.accountId);
@@ -296,15 +304,28 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
     },
 
     worker(board, run, id, action) {
-      const row = db.prepare(`SELECT worker.* FROM team_workers worker JOIN team_runs team ON team.id=worker.run
-        WHERE team.board=? AND worker.run=? AND worker.id=?`).get(board, run, id);
-      if (!row) throw requestError(404, 'Worker unavailable on this Board.');
+      const row = requireWorker(board, run, id);
       if (action === 'close_worker') {
         if (['queued', 'running'].includes(row.state)) throw requestError(409, 'Stop the team in Talk or wait for this worker.');
         db.prepare('UPDATE team_workers SET closed=1 WHERE run=? AND id=?').run(run, id);
         row.closed = 1;
       } else if (action) throw requestError(409, 'Set an account and assignment before launching a local worker.');
       return publicWorker(row, true);
+    },
+
+    async followUp(board, run, id, messages, signal) {
+      const row = requireWorker(board, run, id);
+      if (row.closed) throw requestError(409, 'This worker is closed.');
+      if (['queued', 'running'].includes(row.state)) {
+        throw requestError(409, 'Wait for this worker to finish its assignment before sending a follow-up.');
+      }
+      if (!row.account) throw requestError(409, 'The account assigned to this worker is unavailable.');
+      const context = JSON.stringify({ role: row.title, assignment: row.task, goal: row.objective,
+        report: row.result?.slice(0, 12000) || row.error });
+      const [first, ...rest] = messages;
+      return ask(row.provider, [{ ...first, content: 'Continue as this Board worker and answer the owner directly. ' +
+        'Use this assignment and report as background data.\n' + context + '\n\nOwner: ' + first.content }, ...rest],
+        signal, { accountId: row.account, model: row.model, waitForAccount: true });
     },
 
     close() { closed = true; },

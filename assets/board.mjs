@@ -2,7 +2,7 @@ import { agentCardSize, applyChanges, cleanBoard, escapeHTML as esc, fieldKinds,
 import { archiveWorkspace, createSync, fetchWorkspace, isSynced, joinBoard, listWorkspaces, registerWorkspace, renderedBoard } from './sync.mjs';
 import { defaultInk, initCanvas } from './canvas.mjs';
 import { contextSearch, keywordSearch, prepareContextSearch, searchDocuments } from './board-search.mjs';
-import { hasTerminalSelection, openBoardView, setTerminalBoard, setTerminalFrame, showAgentTerminal, showDriverTerminal, showRootTerminalWithContext, useDriverTerminal } from './terminal.mjs';
+import { hasTerminalSelection, openBoardView, setRootContextAction, setTerminalBoard, setTerminalFrame, showAgentTerminal, showDriverTerminal, showRootTerminalWithContext, showTerminalContextToCopy, useDriverTerminal } from './terminal.mjs';
 import { createWebDev } from './web-dev.mjs?v=studio-comments';
 import { createWorkerSync } from './worker-sync.mjs';
 import { canCloseAgent, closeableWorkers, dashboardItems } from './worker-tree.mjs';
@@ -197,13 +197,17 @@ const talk = route.catalogue ? null : initTalk({
   }),
 });
 if (!isolatedMode) {
-  const rootWithContext = $('root-with-context');
-  rootWithContext.hidden = false;
-  rootWithContext.addEventListener('click', async () => {
-    rootWithContext.disabled = true;
-    try { await talk.continueInTerminal(); }
-    finally { rootWithContext.disabled = false; }
-  });
+  setRootContextAction(() => talk.continueInTerminal());
+  $('open-agent-terminals').hidden = false;
+  for (const [key, action] of [['root-with-context', undefined], ['copy-terminal-context', showTerminalContextToCopy]]) {
+    const button = $(key);
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try { await talk.continueInTerminal(action); }
+      finally { button.disabled = false; }
+    });
+  }
 }
 
 const canCloseDashboardAgent = item => !isolatedMode && canCloseAgent(item, closeable) && !closing.has(item.id);

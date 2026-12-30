@@ -158,7 +158,11 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
         if (!new RegExp('^' + boardPattern + '$').test(board || '') || !/^[a-f0-9]{12}$/.test(run || '') || !/^w[1-9]\d*$/.test(worker || '')) {
           throw requestError(400, 'Invalid Board or worker.');
         }
-        return send(terminals.watch(['report', board, run, worker].join('/'), () => teams.worker(board, run, worker)));
+        const read = () => teams.worker(board, run, worker);
+        return send(data.workerChat === true
+          ? terminals.watch(['worker-chat', board, run, worker].join('/'), read,
+            (messages, signal) => teams.followUp(board, run, worker, messages, signal))
+          : terminals.watch(['report', board, run, worker].join('/'), read));
       }
       const options = data?.board && data?.agent ? await agentSettings(data.board, data.agent) : undefined;
       return send(terminals.start(data, options));

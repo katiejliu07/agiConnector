@@ -257,7 +257,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       warning.textContent = '';
       providerField.removeAttribute('aria-describedby');
       terminal.disabled = !canOpenTerminal(agent);
-      terminal.textContent = report ? 'Open worker report' : 'Open terminal';
+      terminal.textContent = report ? 'Open worker terminal' : 'Open terminal';
       save.hidden = !editable || report;
       launch.hidden = !editable || managed || (!local && provider !== 'codex');
       launch.disabled = false;
@@ -271,7 +271,7 @@ export function createAgentSettings({ boardId, onApply, onOpenTerminal, request 
       form.elements.model.closest('label').hidden = report;
       form.elements.reasoning_effort.closest('label').hidden = report || (local && provider !== 'codex');
       dialog.querySelector('.agent-speed-field').hidden = report || provider !== 'codex';
-      effect.textContent = report ? 'This worker reports to Root. Open its report to see the assignment and result.' :
+      effect.textContent = report ? 'Open the terminal to see this worker’s assignment and report, or send a follow-up.' :
         managed ? 'Changes apply on the next managed turn. Current work keeps running.' : 'Saved settings apply when you open a new session.';
       describeCurrent(state);
       form.elements.model.replaceChildren(new Option('Account default', 'default'),

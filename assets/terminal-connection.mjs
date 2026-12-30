@@ -67,7 +67,7 @@ function terminalTheme() {
   return { background: style.getPropertyValue('--paper').trim(), foreground: style.getPropertyValue('--ink').trim() };
 }
 
-export function terminalConnection(pane, status, { idle = 'Select an agent in the minimap', onOutput, onExit, onError, service = endpoint, transport } = {}) {
+export function terminalConnection(pane, status, { idle = 'Select an agent in the minimap', onOutput, onScreen, onExit, onError, service = endpoint, transport } = {}) {
   const mount = document.createElement('div');
   mount.className = 'terminal-emulator';
   mount.hidden = true;
@@ -215,9 +215,11 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
           term.options.disableStdin = true;
           term.write(chunk, () => {
             replays--;
-            if (!signal.aborted && !replays) term.options.disableStdin = state.readOnly || state.ended === true;
+            if (signal.aborted) return;
+            if (!replays) term.options.disableStdin = state.readOnly || state.ended === true;
+            onScreen?.(term.buffer.active);
           });
-        } else term.write(chunk);
+        } else term.write(chunk, onScreen && (() => { if (!signal.aborted) onScreen(term.buffer.active); }));
         onOutput?.(chunk);
       });
       // Another tab, pane or device viewing this session may have resized it last. A CLI drawn
@@ -275,7 +277,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
     }
   }
 
-  function open(board, agent, focus = false, savedSettings = false, context) {
+  function open(board, agent, focus = false, savedSettings = false, context, workerChat = false) {
     const name = (agent.title || 'Agent') + (context ? ' · Board context' : '');
     if (board === 'agent-tree-preview') {
       clear();
@@ -296,13 +298,14 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       '/workers/' + encodeURIComponent(worker) + '/settings',
       { data: { operation: 'worker_speed', speed } }
     ) : null;
-    const mode = context ? ':board-context' : savedSettings ? ':saved-settings' : '';
+    const mode = workerChat && run ? ':worker-chat' : context ? ':board-context' : savedSettings ? ':saved-settings' : '';
     const data = { board, agent: agent.id, provider, ...reference };
     if (savedSettings) data.launchWithSettings = true;
     if (context) data.contextSession = true;
     if (typeof context === 'string') data.boardContext = context;
+    if (workerChat && run) data.workerChat = true;
     return connect(board + ':' + agent.id + ':' + provider + mode, name, '/sessions', data, focus, true,
-      provider === 'claude-code' ? false : { provider, changeSpeed });
+      data.workerChat ? { provider: 'worker' } : provider === 'claude-code' ? false : { provider, changeSpeed });
   }
 
   function signIn(provider, name) {
