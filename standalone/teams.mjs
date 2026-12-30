@@ -151,9 +151,10 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
         planGuidance,
         routingInstructions(choices),
         'Give each assignment a short role name and enough context to work independently. Carry forward the owner’s approved goal and constraints.',
-        routingOnly ? 'For any other outcome, return only null. The Board will then answer with the full attachment content.' : 'For all other outcomes, return your normal plain-text or Markdown reply.',
+        routingOnly ? 'For any other outcome, return only null. The Board will then answer with the full context.' :
+          'For all other outcomes, deliver the requested result in this reply. If you open with a brief acknowledgment, continue with the work in the same reply. If an essential detail is missing, ask a specific question.',
       ].join('\n');
-      const reply = await ask(provider, dialogue, signal, { ...options, instructions, waitForAccount: true });
+      const reply = await ask(provider, dialogue, signal, { ...options, instructions, completeTalkReply: false, waitForAccount: true });
       let decision;
       try { decision = JSON.parse(reply.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch {}
       if (decision?.ticket === ticket) {

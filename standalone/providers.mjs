@@ -273,6 +273,10 @@ export function createProviders({
     },
 
     async chat(provider, messages, signal, options = {}) {
+      const instructions = [options.instructions,
+        options.completeTalkReply && 'Complete the owner’s request in this reply. If you open with a brief acknowledgment, continue with the requested work in the same reply. Ask a specific question if an essential detail is missing.',
+        options.finishDraft && 'The previous attempt only announced the writing task. Deliver the requested draft now if it is ready to write. Respect any request to wait, and ask a focused question if an essential detail is missing.',
+      ].filter(Boolean).join('\n\n');
       if (provider === 'chatgpt') {
         if ((await chatgptStatus()).state !== 'connected') {
           throw requestError(409, 'Connect your ChatGPT account first.');
@@ -294,7 +298,7 @@ export function createProviders({
           '--ask-for-approval', 'never', 'exec', '--sandbox', 'read-only', '--skip-git-repo-check',
           ...(model ? ['--model=' + model] : []), ...optional, ...pictures, '-',
         ], {
-          input: chatPrompt(messages, options.instructions), signal, timeout: 180000,
+          input: chatPrompt(messages, instructions), signal, timeout: 180000,
           captureReply: flags.has('--output-last-message'),
         });
         const answer = !result.error && (result.answer?.trim() || codexAnswer(result.stdout));
@@ -321,7 +325,7 @@ export function createProviders({
         method: 'POST',
         signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
         body: JSON.stringify({ model, max_tokens: 2048, messages: input,
-          ...(options.instructions && { system: options.instructions }) }),
+          ...(instructions && { system: instructions }) }),
       });
       if (response.status === 401) {
         if (claude?.key === key) claude = undefined;

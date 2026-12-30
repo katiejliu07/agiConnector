@@ -10,6 +10,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { withTaskAcknowledgment } from '../assets/task-acknowledgment.mjs';
 import { createProviders, requestError } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
 import { createTalk } from './talk.mjs';
@@ -253,12 +254,16 @@ test('Talk can send with an older signed-in Codex CLI while keeping tools disabl
         'mcp_servers.local_fixture.enabled=false', '--ephemeral',
       ]) assert(args.includes(option), option);
       assert.equal(options.captureReply, true);
+      if (launches === 2) {
+        assert.match(options.input, /Complete the owner’s request in this reply/);
+        assert.match(options.input, /Deliver the requested draft now/);
+      }
       return { answer: 'Compatible reply' };
     },
   });
   const messages = [{ role: 'user', content: 'Hi' }];
   assert.equal(await providers.chat('chatgpt', messages), 'Compatible reply');
-  assert.equal(await providers.chat('chatgpt', messages), 'Compatible reply');
+  assert.equal(await providers.chat('chatgpt', messages, undefined, { completeTalkReply: true, finishDraft: true }), 'Compatible reply');
   assert.equal(launches, 2);
   assert.equal(helpChecks, 1);
 });
@@ -676,6 +681,74 @@ test('queued Talk follow-ups and forks receive replies in turn order', { timeout
   const fork = await post(dots + '/primary/fork', { client_id: randomUUID(), name: 'Queued fork' });
   await post(dots + '/' + fork.id + '/messages', { client_id: randomUUID(), text: 'Check the forked context' });
   assert.deepEqual(await forkContext.promise, [...expected, 'Follow-up answer', 'Check the forked context']);
+});
+
+test('Talk completes acknowledgment-only drafts in the same turn and can stop a retry', { timeout: 10000 }, async t => {
+  const db = new DatabaseSync(':memory:');
+  const acknowledgment = 'I’ll write an approximately 800-word essay about trees…';
+  const retryStarted = Promise.withResolvers();
+  const calls = [];
+  const talk = createTalk({
+    db, settings: () => ({ prefer: 'codex' }), profiles: async () => [{ provider: 'chatgpt', state: 'connected' }],
+    files: { manifest: () => [], prompt: (_board, text) => text, images: () => [] },
+    teams: { decide: async () => ({ reply: acknowledgment }) },
+    async ask(_provider, messages, signal, options) {
+      const text = messages.at(-1).content;
+      assert(!messages.some(message => message.content.includes('[Lambda Board task acknowledgment]')));
+      assert.equal(options.completeTalkReply, true);
+      calls.push({ text, retry: Boolean(options.finishDraft) });
+      if (text.includes('unspecified')) return 'Which subject should the essay cover?';
+      if (!options.finishDraft || text.includes('only acknowledgment')) return acknowledgment;
+      if (text.includes('stop this')) {
+        retryStarted.resolve();
+        await delay(10000, undefined, { signal });
+      }
+      return 'A complete essay about trees.';
+    },
+  });
+  t.after(() => { talk.close(); db.close(); });
+  const board = 'draft-board';
+  const secondary = (await talk.dots(board, undefined, 'create', { provider: 'codex' })).id;
+  const essay = 'Write an 800-word essay about trees.';
+  const request = text => ({ text, client_id: randomUUID() });
+  const send = (dot, body) => talk.conversation(board, dot, 'messages', body);
+  async function completed(dot) {
+    for (let i = 0; i < 70; i++) {
+      const state = await talk.conversation(board, dot);
+      if (state.dot.status === 'idle') return state.messages;
+      await delay(10);
+    }
+    assert.fail('Draft turn did not settle.');
+  }
+  const legacy = request(withTaskAcknowledgment(essay));
+  const { message } = await send('primary', legacy);
+  assert.equal((await send('primary', { ...legacy, text: essay })).message.id, message.id);
+  assert.deepEqual((await completed('primary')).map(row => row.text), [essay, 'A complete essay about trees.']);
+  assert.deepEqual(calls, [{ text: essay, retry: true }]);
+
+  await send(secondary, request(essay));
+  assert.deepEqual((await completed(secondary)).map(row => row.text), [essay, 'A complete essay about trees.']);
+  assert.deepEqual(calls.slice(-2), [{ text: essay, retry: false }, { text: essay, retry: true }]);
+
+  await send(secondary, request('Write an 800-word essay on an unspecified topic.'));
+  assert.equal((await completed(secondary)).at(-1).text, 'Which subject should the essay cover?');
+  assert.equal(calls.at(-1).retry, false);
+
+  const callsBeforeHold = calls.length;
+  await send(secondary, request('Write an 800-word essay after I approve. For now, only acknowledge.'));
+  assert.equal((await completed(secondary)).at(-1).text, acknowledgment);
+  assert.equal(calls.length, callsBeforeHold + 1);
+
+  await send(secondary, request('Write an 800-word essay, only acknowledgment fixture.'));
+  const failed = (await completed(secondary)).at(-1);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /without delivering the draft/);
+
+  await send(secondary, request('Write an 800-word essay, stop this fixture.'));
+  await retryStarted.promise;
+  assert.equal((await talk.conversation(board, secondary)).dot.status, 'running');
+  await talk.conversation(board, secondary, 'stop');
+  assert.equal((await completed(secondary)).at(-1).error, 'Turn stopped.');
 });
 
 test('a team awaiting validation uses the Dot account saved before it starts', { timeout: 10000 }, async t => {

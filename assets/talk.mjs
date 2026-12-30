@@ -1,8 +1,8 @@
 import { createDotManager, dotRequest, primaryDot } from './talk-dots.mjs?v=claude-dot-settings-20261224';
 import { createPeopleChat } from './talk-people.mjs?v=talk-controls';
-import { extraDotRequest, isDeployCommand, withoutWebDevContext } from './web-dev.mjs?v=studio-comments';
+import { isDeployCommand, withoutWebDevContext } from './web-dev.mjs?v=studio-comments';
 import { talkVoice } from './talk-voice.mjs';
-import { withTaskAcknowledgment, withoutTaskAcknowledgment } from './task-acknowledgment.mjs';
+import { withoutTaskAcknowledgment } from './task-acknowledgment.mjs';
 import { talkAccountUsage } from './talk-account-usage.mjs';
 import { workerRequest } from './worker-api.mjs';
 import { fileDownloadUrl, filePreviewUrl, uploadFiles } from './board-files.mjs';
@@ -517,9 +517,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     };
 
     try {
-      const text = !transport && owner.dotId !== primaryDot
-        ? await extraDotRequest(owner.id, item.text, maxMessageCharacters)
-        : item.text;
+      const text = transport ? item.text : withoutTaskAcknowledgment(item.text);
       if ([...text].length > maxMessageCharacters) {
         throw Object.assign(new Error('Shorten this message to fit the current Board workflow.'), { status: 413 });
       }
@@ -1040,7 +1038,6 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
 
   function queueMessage(owner, text, attachments, clearDraft, designClientId, siteAnnotation = false) {
     text = workflow(owner.id) + text;
-    if (!transport && owner.dotId !== primaryDot) text = withTaskAcknowledgment(text);
     if ([...text].length > maxMessageCharacters) {
       report('This message is longer than 16,000 characters. Shorten it or split it into two messages.');
       return;

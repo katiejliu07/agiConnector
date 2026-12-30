@@ -11,6 +11,16 @@ const uuid = /^[a-f0-9-]{36}$/i;
 const essentials = 'seq, id, client_id, role, text, created, status, error, attachments';
 const transcript = ({ team_plan, reply_to, ...row }) => ({ ...row, attachments: JSON.parse(row.attachments) });
 
+function isUnfinishedDraft(request, answer) {
+  const writing = /^(?:please\s+)?(?:(?:can|could|would) you (?:please )?)?(?:write|draft|compose|prepare|create|give me)\b/i;
+  const length = /\b(?:[3-9]\d{2}|[1-9]\d{3,})\s*[-– ]\s*words?\b/i;
+  const opening = /^(?:(?:sure|absolutely|of course|got it)[,.!–:]\s*)?i(?:['’]ll| will| can|['’]m going to| am going to)\s+(?:write|draft|compose|prepare|produce|provide|create|put together)\b/i;
+  const hold = /\b(?:wait (?:for|until)|hold off|(?:just|only) (?:acknowledge|confirm)|after (?:I approve|my approval))\b/i;
+  const text = answer.trim();
+  return writing.test(request.trim()) && length.test(request) && !hold.test(request) && text.length <= 420 && opening.test(text) &&
+    !/[\n?]/.test(text) && !/[.!]\s+\S|\b(?:but|however|need more|before I can|cannot|unable)\b/i.test(text);
+}
+
 export function createTalk({ db, profiles, ask, files, settings, teams }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS dots (
@@ -88,21 +98,25 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
        (role='assistant' OR (role='user' AND status='seen')) ORDER BY COALESCE(reply_to,seq) DESC, seq DESC LIMIT 24`)
       .all(dot.board, dot.id, next.seq).reverse().map(transcript);
     while (previous[0]?.role === 'assistant') previous.shift();
-    const turns = previous.concat(transcript(next)).map(row => ({
-      row, message: {
-        role: row.role,
-        content: files.prompt(dot.board, row.text, row.attachments),
-        images: files.images(dot.board, row.attachments),
-      },
-    }));
+    const turns = previous.concat(transcript(next)).map(row => {
+      const text = row.role === 'user' ? withoutTaskAcknowledgment(row.text) : row.text;
+      return {
+        row, text,
+        message: {
+          role: row.role,
+          content: files.prompt(dot.board, text, row.attachments),
+          images: files.images(dot.board, row.attachments),
+        },
+      };
+    });
     while (turns.length > 1 && turns.reduce((size, turn) => size + turn.message.content.length, 0) > 30000) {
       turns.splice(0, 2);
     }
     const context = turns.map(turn => turn.message);
     // File contents can inform a reply or a worker report. Only the Talk dialogue can launch a team.
-    const dialogue = turns.some(({ row }) => row.attachments.length > 0) ? turns.map(({ row }) => ({
+    const dialogue = turns.some(({ row }) => row.attachments.length > 0) ? turns.map(({ row, text }) => ({
       role: row.role,
-      content: row.attachments.length ? row.text + '\n\n[Files attached]' : row.text,
+      content: row.attachments.length ? text + '\n\n[Files attached]' : text,
     })) : null;
     return { context, dialogue };
   }
@@ -123,7 +137,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       if (answer === undefined) {
         const { context, dialogue } = providerContext(dot, next);
         const provider = persona[dot.provider];
-        const options = { model: dot.model, effort: dot.effort, accountId: dot.account || undefined };
+        const options = { model: dot.model, effort: dot.effort, accountId: dot.account || undefined, completeTalkReply: true };
         const { signal } = controller;
         const notes = dotContext.pending(dot);
         const explicit = dot.id === 'primary' && teamGoal(next.text);
@@ -136,13 +150,18 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
             choices: decision.choices, rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
             rootModel: dot.model, context, signal,
           });
-        } else if (decision.reply !== undefined) {
-          answer = decision.reply;
         } else {
           const sourceThread = peer.overview ? context.slice(-1) : context;
           const input = peer.reference || notes.length
             ? dotContext.attach(sourceThread, peer.reference, notes, dots) : sourceThread;
-          answer = await ask(provider, input, signal, peer.main ? { ...options, instructions: mainContextInstructions } : options);
+          const replyOptions = peer.main ? { ...options, instructions: mainContextInstructions } : options;
+          answer = decision.reply ?? await ask(provider, input, signal, replyOptions);
+          if (isUnfinishedDraft(next.text, answer)) {
+            answer = await ask(provider, input, signal, { ...replyOptions, finishDraft: true });
+            if (isUnfinishedDraft(next.text, answer)) {
+              throw requestError(502, 'Dot acknowledged the request twice without delivering the draft. Send the request again to retry.');
+            }
+          }
           seenNotes = notes;
         }
       }
@@ -203,7 +222,8 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         return { stopped: true, status: 'stopped', work: null };
       }
       if (action !== 'messages') throw requestError(404, 'Talk action unavailable on this installation.');
-      const { client_id: client, text, attachments = [] } = body || {};
+      const { client_id: client, text: deliveredText, attachments = [] } = body || {};
+      const text = withoutTaskAcknowledgment(deliveredText);
       if (typeof client !== 'string' || !uuid.test(client) || typeof text !== 'string' || text.length > 16000 ||
           !Array.isArray(attachments) || attachments.length > 20 || (!text.trim() && !attachments.length)) {
         throw requestError(400, 'Enter a message up to 16,000 characters or attach local files.');
@@ -216,7 +236,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       const team = plan && JSON.stringify(plan);
       const previous = lookup.get(board, id, client);
       if (previous) {
-        if (previous.text !== text || previous.attachments !== JSON.stringify(attachmentsInfo) || previous.team_plan !== team) {
+        if (withoutTaskAcknowledgment(previous.text) !== text || previous.attachments !== JSON.stringify(attachmentsInfo) || previous.team_plan !== team) {
           throw requestError(409, 'That message ID belongs to different content.');
         }
         return { message: transcript(previous) };
@@ -226,7 +246,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       // Recheck after account status, since another tab can retry an operation while the CLI is checked.
       const current = lookup.get(board, id, client);
       if (current) {
-        if (current.text !== text || current.attachments !== JSON.stringify(attachmentsInfo) || current.team_plan !== team) {
+        if (withoutTaskAcknowledgment(current.text) !== text || current.attachments !== JSON.stringify(attachmentsInfo) || current.team_plan !== team) {
           throw requestError(409, 'That message ID belongs to different content.');
         }
         return { message: transcript(current) };
