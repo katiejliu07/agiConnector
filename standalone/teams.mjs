@@ -12,11 +12,25 @@ const planGuidance = [
   'Choose as many distinct, independent assignments as the goal requires. Honor an explicit worker count where supplied.',
   'Set totalWorkers to the number of assignments in the whole plan. If they will not all fit in this reply, return the first complete assignments and close the JSON. The Board will request the rest.',
 ].join(' ');
+const countWords = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
 
 export function teamGoal(text) {
   const request = withoutTaskAcknowledgment(text).trim();
   const command = /^\/team(?:\s+|$)/i.exec(request);
   return command ? request.slice(command[0].length).trim() || null : null;
+}
+
+function countedTeamRequest(text) {
+  const request = withoutTaskAcknowledgment(text).trim();
+  const directive = /^(?:please\s+)?(?:(?:can|could|would) you (?:please )?)?(?:use|start|launch|run|spawn|assign|have|ask)\s+(?:exactly\s+)?(\d+|[a-z]+)\s+(?:parallel\s+)?(?:workers?|agents?)\b([\s\S]*)$/i.exec(request);
+  if (!directive) return;
+  const count = /^\d+$/.test(directive[1]) ? Number(directive[1]) : countWords.indexOf(directive[1].toLowerCase()) + 1;
+  const task = directive[2].trim().replace(/^[\s,.:;?!]+/, '');
+  if (!Number.isSafeInteger(count) || count < 1 || /^(?:if|when|only if)\b/i.test(task) ||
+      /\b(?:if (?:needed|useful|helpful|required|necessary|appropriate|possible)|hypothetically|in theory)[.!?]*$/i.test(task) ||
+      /\b(?:do not|don['’]t|never) (?:actually )?(?:launch|start|run|spawn|use)\b/i.test(task)) return;
+  const goal = task.replace(/^(?:to|for|on)\s+/i, '').trim();
+  return { count, goal: /^(?:please|this(?: task| request)?|it)[.!?]*$/i.test(goal) ? '' : goal };
 }
 
 function tasksFrom(value) {
@@ -52,10 +66,13 @@ function modelPlan(value, routing) {
   return { workers, totalWorkers };
 }
 
+function jsonReply(reply) {
+  try { return JSON.parse(reply.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch { return undefined; }
+}
+
 function planOf(reply, routing = []) {
   try {
-    const json = reply.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '');
-    return modelPlan(JSON.parse(json), routing);
+    return modelPlan(jsonReply(reply), routing);
   } catch {
     throw requestError(422, 'Root could not turn that goal into worker assignments. Try a more specific goal or enter the roles yourself.');
   }
@@ -137,11 +154,13 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
     prepare: tasksFrom,
     checkAccounts,
 
-    async decide(provider, dialogue, signal, options, routingOnly) {
+    async decide(provider, dialogue, signal, options, routingOnly, ownerText) {
       const choices = await workerChoices(dialogue, provider, options.accountId);
       const ticket = randomBytes(16).toString('hex');
-      const command = JSON.stringify({ ticket, action: 'run_team', objective: 'Confirmed goal', totalWorkers: 1,
+      const directive = countedTeamRequest(ownerText ?? dialogue.at(-1).content);
+      const command = JSON.stringify({ ticket, action: 'run_team', objective: 'Confirmed goal', totalWorkers: directive?.count ?? 1,
         workers: [{ title: 'Worker role', task: 'Self-contained assignment' }] });
+      const clarify = JSON.stringify({ ticket, action: 'clarify_team', question: 'A question about the missing detail' });
       const instructions = [
         'You are Dot in local Board Talk. Root can assign workers to analyze text and supplied files. Workers can run concurrently and return reports to Root. They do not use the shell, browse, or edit files.',
         'Launch workers when the owner asks to start a team, approves a proposed team, or asks you to carry out a clearly scoped task with distinct parts that benefit from parallel analysis.',
@@ -151,24 +170,39 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
         planGuidance,
         routingInstructions(choices),
         'Give each assignment a short role name and enough context to work independently. Carry forward the owner’s approved goal and constraints.',
-        routingOnly ? 'For any other outcome, return only null. The Board will then answer with the full context.' :
+        directive ? `The owner explicitly requested ${directive.count} workers. Use that exact count and return the team plan. ` +
+          'Use a clear task from the current request or recent owner messages. If a required detail is missing, return only ' + clarify :
+          routingOnly ? 'For any other outcome, return only null. The Board will then answer with the full context.' :
           'For all other outcomes, deliver the requested result in this reply. If you open with a brief acknowledgment, continue with the work in the same reply. If an essential detail is missing, ask a specific question.',
       ].join('\n');
-      const reply = await ask(provider, dialogue, signal, { ...options, instructions, completeTalkReply: false, waitForAccount: true });
-      let decision;
-      try { decision = JSON.parse(reply.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')); } catch {}
-      if (decision?.ticket === ticket) {
+      const askPlan = instructions => ask(provider, dialogue, signal,
+        { ...options, instructions, completeTalkReply: false, waitForAccount: true });
+      function readDecision(reply) {
+        const decision = jsonReply(reply);
+        if (decision?.ticket !== ticket) return;
+        if (directive && decision.action === 'clarify_team') {
+          const question = typeof decision.question === 'string' ? decision.question.trim() : '';
+          if (question && question.length <= 600) return { reply: question };
+          throw requestError(422, 'Root needs more detail about the worker assignments.');
+        }
         const objective = typeof decision.objective === 'string' ? decision.objective.trim() : '';
         if (decision.action !== 'run_team' || !objective || objective.length > 12000) {
           throw requestError(422, 'Dot could not prepare a team for that goal. Try a more specific assignment.');
         }
         const { workers: supplied, totalWorkers } = modelPlan(decision, choices.accounts);
-        return { objective, supplied, totalWorkers, choices };
+        return { objective, supplied, totalWorkers, choices, requiredWorkers: directive?.count };
       }
-      return { reply: routingOnly ? undefined : reply };
+      const reply = await askPlan(instructions);
+      const decision = readDecision(reply);
+      if (decision) return decision;
+      if (!directive) return { reply: routingOnly ? undefined : reply };
+      // An explicit delegation request cannot be completed by a direct prose answer.
+      if (directive.goal) return { objective: directive.goal, requiredWorkers: directive.count, choices };
+      const retry = await askPlan(instructions + '\nReturn only the team plan or clarification JSON for this delegation request.');
+      return readDecision(retry) ?? { reply: 'What should the workers work on?' };
     },
 
-    async run({ board, objective, supplied, totalWorkers, choices, rootProvider, rootAccount, rootEffort, rootModel, context, signal }) {
+    async run({ board, objective, supplied, totalWorkers, requiredWorkers, choices, rootProvider, rootAccount, rootEffort, rootModel, context, signal }) {
       const root = await resolveAccount(rootProvider, rootAccount);
       choices ??= supplied ? { accounts: [], rootModels: [] }
         : await workerChoices([{ role: 'user', content: objective }], rootProvider, root.id);
@@ -177,25 +211,32 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
       const askRoot = content => ask(rootProvider, [...context.slice(0, -1), { ...latest, content }], signal, rootOptions);
       const planningInput = [
         'Act as Root, planning a team of independent text-analysis workers.',
-        'Return only JSON of the form {"totalWorkers":1,"workers":[{"title":"Role","task":"Specific assignment"}]}.',
+        `Return only JSON of the form {"totalWorkers":${requiredWorkers ?? 1},"workers":[{"title":"Role","task":"Specific assignment"}]}.`,
         planGuidance,
+        ...(requiredWorkers ? [`The owner requested exactly ${requiredWorkers} workers. If an essential detail is missing, return only JSON of the form {"question":"A specific question"}.`] : []),
         routingInstructions(choices),
         'Workers can analyze the prompt and supplied attachments. They cannot perform external actions.',
         'Here is the owner goal and any supplied content:',
         objective, latest.content.slice(0, 20000),
       ].join('\n\n');
-      const planned = supplied ? { workers: [...supplied], totalWorkers: totalWorkers ?? supplied.length }
-        : planOf(await askRoot(planningInput), choices.accounts);
-      const plan = planned.workers;
-      if (plan.length < planned.totalWorkers) {
+      let planned = { workers: supplied, totalWorkers: totalWorkers ?? supplied?.length };
+      if (!supplied) {
+        const reply = await askRoot(planningInput);
+        const question = requiredWorkers && jsonReply(reply)?.question;
+        if (typeof question === 'string' && question.trim() && question.length <= 600) return question.trim();
+        planned = planOf(reply, choices.accounts);
+      }
+      const target = requiredWorkers ?? planned.totalWorkers;
+      const plan = planned.workers.slice(0, target);
+      if (plan.length < target) {
         const key = item => JSON.stringify([item.title, item.task]);
         const earlier = new Set(plan.map(key));
-        while (plan.length < planned.totalWorkers) {
+        while (plan.length < target) {
           signal.throwIfAborted();
-          const remainder = planned.totalWorkers - plan.length;
+          const remainder = target - plan.length;
           const continuation = [
             'Continue the team plan. Return only JSON of the form {"workers":[{"title":"Role","task":"Specific assignment"}]}.',
-            `The plan calls for ${planned.totalWorkers} workers. ${plan.length} have assignments. Return the next distinct assignments, up to ${remainder} remaining. Close the JSON even if some assignments need another reply.`,
+            `The plan calls for ${target} workers. ${plan.length} have assignments. Return the next distinct assignments, up to ${remainder} remaining. Close the JSON even if some assignments need another reply.`,
             routingInstructions(choices),
             'Overall goal:', objective, 'Recent roles already assigned:', JSON.stringify(plan.map(row => row.title)).slice(-10000),
           ].join('\n\n');

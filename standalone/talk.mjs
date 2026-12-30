@@ -143,10 +143,11 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         const explicit = dot.id === 'primary' && teamGoal(next.text);
         const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
           : dot.id === 'primary' && !peer.reference
-            ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue || notes.length)) : {};
+            ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue || notes.length), next.text) : {};
         if (decision.objective) {
           answer = await teams.run({
             board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers,
+            requiredWorkers: decision.requiredWorkers,
             choices: decision.choices, rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
             rootModel: dot.model, context, signal,
           });

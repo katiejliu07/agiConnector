@@ -777,6 +777,95 @@ test('a team awaiting validation uses the Dot account saved before it starts', {
   assert.equal(await running.promise, profile.id);
 });
 
+test('an explicit worker count survives a direct planner reply without launching on quoted text', { timeout: 12000 }, async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-explicit-workers-'));
+  const stages = [];
+  const providers = {
+    status: async () => ({ state: 'connected' }),
+    async chat(_provider, messages, _signal, options) {
+      const text = messages.at(-1).content;
+      if (options.instructions) {
+        if (text === 'Use two workers to compare the export and import plans.') {
+          assert.match(options.instructions, /explicitly requested 2 workers/);
+          stages.push('ignored launch');
+          return 'Here is a comparison I wrote myself.';
+        }
+        if (text === 'Use 2 workers.') {
+          if (options.instructions.includes('Return only the team plan or clarification JSON') &&
+              messages.some(message => message.content === 'We need an independent review of the migration plan.')) {
+            const [, ticket] = /"ticket":"([a-f0-9]{32})"/.exec(options.instructions);
+            return JSON.stringify({ ticket, action: 'run_team', objective: 'Review the migration plan', totalWorkers: 3, workers: [
+              { title: 'Schema review', task: 'Review schema assumptions.' },
+              { title: 'Rollback review', task: 'Review rollback assumptions.' },
+              { title: 'Extra review', task: 'Review an unnecessary third topic.' },
+            ] });
+          }
+          return 'I can help with that.';
+        }
+        assert.doesNotMatch(options.instructions, /owner explicitly requested \d+ workers/);
+        return 'Ordinary reply.';
+      }
+      if (text.startsWith('Act as Root, planning')) {
+        assert.match(text, /requested exactly 2 workers/);
+        stages.push('planned');
+        return JSON.stringify({ totalWorkers: 1, workers: [{ title: 'Export review', task: 'Check export.' }] });
+      }
+      if (text.startsWith('Continue the team plan')) {
+        assert.match(text, /plan calls for 2 workers/);
+        stages.push('completed assignments');
+        return JSON.stringify({ workers: [{ title: 'Import review', task: 'Check import.' }] });
+      }
+      if (text.startsWith('Root assigned')) return 'Worker report.';
+      if (text.startsWith('Act as Root. Integrate')) return 'Two workers reported to Root.';
+      assert.fail('Unexpected provider request');
+    },
+  };
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state, providers });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
+  const workspace = board => '/superintellegence/api/board-workers/boards/' + board;
+  async function call(path, body) {
+    const response = await fetch(origin + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  }
+  async function send(board, text) {
+    const talk = workspace(board) + '/talk';
+    const { message } = await call(talk + '/messages', { client_id: randomUUID(), text });
+    for (let i = 0; i < 100; i++) {
+      const { messages } = await call(talk);
+      const index = messages.findIndex(row => row.id === message.id);
+      if (messages[index]?.status === 'failed') assert.fail(messages[index].error);
+      if (messages[index]?.status === 'seen' && messages[index + 1]?.role === 'assistant') return messages[index + 1].text;
+      await delay(25);
+    }
+    assert.fail('Turn did not complete.');
+  }
+  const board = 'plain-team';
+  assert.equal(await send(board, 'Use two workers to compare the export and import plans.'), 'Two workers reported to Root.');
+  assert.deepEqual(stages, ['ignored launch', 'planned', 'completed assignments']);
+  const [run] = (await call(workspace(board))).runs;
+  assert.deepEqual(run.workers.map(worker => worker.title), ['Export review', 'Import review']);
+  assert(run.workers.every(worker => worker.status === 'done'));
+
+  const second = 'bare-request';
+  assert.equal(await send(second, 'Use 2 workers.'), 'What should the workers work on?');
+  assert.equal(await send(second, 'What does "use two workers" mean?'), 'Ordinary reply.');
+  assert.equal(await send(second, 'Use two workers if needed.'), 'Ordinary reply.');
+  assert.deepEqual((await call(workspace(second))).runs, []);
+  await send(second, 'We need an independent review of the migration plan.');
+  assert.equal(await send(second, 'Use 2 workers.'), 'Two workers reported to Root.');
+  const [followUp] = (await call(workspace(second))).runs;
+  assert.deepEqual(followUp.workers.map(worker => worker.title), ['Schema review', 'Rollback review']);
+});
+
 test('larger teams run without a slot cap, retain provider errors, and stop together', { timeout: 15000 }, async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-large-team-'));
   const release = Promise.withResolvers();
