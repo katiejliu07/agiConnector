@@ -14,6 +14,7 @@ import { withTaskAcknowledgment } from '../assets/task-acknowledgment.mjs';
 import { createProviders, requestError } from './providers.mjs';
 import { startBoard, startConnector } from './server.mjs';
 import { createTalk } from './talk.mjs';
+import { createTeams } from './teams.mjs';
 import { createTerminals } from './terminal.mjs';
 
 const basicExecHelp = [
@@ -812,6 +813,7 @@ test('an explicit worker count survives a direct planner reply without launching
       }
       if (text.startsWith('Continue the team plan')) {
         assert.match(text, /plan calls for 2 workers/);
+        assert.match(text, /Recent assignments already planned:.*Check export/s);
         stages.push('completed assignments');
         return JSON.stringify({ workers: [{ title: 'Import review', task: 'Check import.' }] });
       }
@@ -864,6 +866,42 @@ test('an explicit worker count survives a direct planner reply without launching
   assert.equal(await send(second, 'Use 2 workers.'), 'Two workers reported to Root.');
   const [followUp] = (await call(workspace(second))).runs;
   assert.deepEqual(followUp.workers.map(worker => worker.title), ['Schema review', 'Rollback review']);
+});
+
+test('Root plans complementary worker angles and preserves both reports in synthesis', async t => {
+  const db = new DatabaseSync(':memory:');
+  const profile = { id: 'root-account', provider: 'chatgpt', name: 'Fixture ChatGPT', state: 'connected' };
+  const subject = 'Use an imperative subject line.';
+  const body = 'Explain why the change was needed in the body.';
+  const teams = createTeams({
+    db, profileList: async () => [profile], resolveAccount: async () => profile,
+    async ask(_provider, messages, _signal, options) {
+      if (options.instructions) {
+        assert.match(options.instructions, /assign each worker a different concrete angle/);
+        const [, ticket] = /"ticket":"([a-f0-9]{32})"/.exec(options.instructions);
+        return JSON.stringify({ ticket, action: 'run_team', objective: 'Merge two commit message tips', workers: [
+          { title: 'Subject line', task: 'Focus on writing an imperative subject line.' },
+          { title: 'Commit body', task: 'Focus on explaining the reason in the commit body.' },
+        ] });
+      }
+      const rendered = typeof messages === 'function' ? messages() : messages;
+      const prompt = rendered.at(-1).content;
+      if (prompt.startsWith('Root assigned')) {
+        assert.match(prompt, /keep your contribution focused on that part/);
+        return prompt.includes('Role: Commit body') ? body : subject;
+      }
+      assert.match(prompt, /preserve each complementary contribution/);
+      assert(prompt.includes(subject) && prompt.includes(body));
+      return `${subject} ${body}`;
+    },
+  });
+  t.after(() => { teams.close(); db.close(); });
+  const context = [{ role: 'user', content: 'Have two workers each give one tip for writing a commit message, then merge.' }];
+  const signal = new AbortController().signal;
+  const plan = await teams.decide('chatgpt', context, signal, {}, false);
+  assert.equal(await teams.run({ ...plan, board: 'tips-test', rootProvider: 'chatgpt', context, signal }), `${subject} ${body}`);
+  const [run] = teams.roster('tips-test');
+  assert.deepEqual(run.workers.map(worker => teams.worker('tips-test', run.id, worker.id).result), [subject, body]);
 });
 
 test('larger teams run without a slot cap, retain provider errors, and stop together', { timeout: 15000 }, async t => {
