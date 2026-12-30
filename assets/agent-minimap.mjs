@@ -104,12 +104,14 @@ export function agentMinimap(pane, selectAgent) {
     if (switched || wasFitted) view = { ...fitted };
     currentBoard = key;
 
+    const focusedAgent = !switched && layer.contains(document.activeElement) ? document.activeElement.dataset.agent : undefined;
     layer.innerHTML = drawingOrder(nodes).map(item => {
       const mark = drawing(item);
       if (!isAgent(item)) return '<g class="vector-item">' + mark + '</g>';
       return `<g class="vector-item minimap-agent" role="button" tabindex="0" aria-label="${esc(item.title || 'Agent')}" data-agent="${esc(item.id)}">${mark}</g>`;
     }).join('');
     highlight();
+    if (focusedAgent) layer.querySelector('[data-agent="' + CSS.escape(focusedAgent) + '"]')?.focus({ preventScroll: true });
     dashboard(frame);
     if (!followsDashboard || !dashboardFrame) position();
   }

@@ -81,6 +81,7 @@ function rememberAssignment(index, value) {
 
 export function setTerminalFrame(frame, reset = false) {
   dashboardFrame = frame;
+  if (!driver) team.dashboard(frame, reset);
   for (const pane of panes) pane.map.dashboard(frame, reset);
 }
 
@@ -98,7 +99,7 @@ export function setTerminalBoard(board, key, frame, canClose) {
   boardId = key;
   if (!driver) {
     if (changed && contextDialog.open) contextDialog.close();
-    team.setBoard(key, boardItems);
+    team.setBoard(key, board, frame);
     showTerminalMode(changed ? undefined : terminalMode);
   }
   const assigned = terminalAssignments();

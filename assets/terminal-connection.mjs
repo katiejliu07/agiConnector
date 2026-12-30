@@ -67,7 +67,7 @@ function terminalTheme() {
   return { background: style.getPropertyValue('--paper').trim(), foreground: style.getPropertyValue('--ink').trim() };
 }
 
-export function terminalConnection(pane, status, { idle = 'Select an agent in the minimap', onOutput, onScreen, onExit, onError, service = endpoint, transport } = {}) {
+export function terminalConnection(pane, status, { idle = 'Select an agent in the minimap', onOutput, onExit, onError, service = endpoint, transport } = {}) {
   const mount = document.createElement('div');
   mount.className = 'terminal-emulator';
   mount.hidden = true;
@@ -215,11 +215,9 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
           term.options.disableStdin = true;
           term.write(chunk, () => {
             replays--;
-            if (signal.aborted) return;
-            if (!replays) term.options.disableStdin = state.readOnly || state.ended === true;
-            onScreen?.(term.buffer.active);
+            if (!signal.aborted && !replays) term.options.disableStdin = state.readOnly || state.ended === true;
           });
-        } else term.write(chunk, onScreen && (() => { if (!signal.aborted) onScreen(term.buffer.active); }));
+        } else term.write(chunk);
         onOutput?.(chunk);
       });
       // Another tab, pane or device viewing this session may have resized it last. A CLI drawn
