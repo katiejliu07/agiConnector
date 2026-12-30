@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { profileModels } from '../assets/local-models.mjs';
+import { withoutTaskAcknowledgment } from '../assets/task-acknowledgment.mjs';
+import { createDotContext } from './dot-context.mjs';
 import { requestError } from './providers.mjs';
 import { teamGoal } from './teams.mjs';
 
@@ -44,6 +46,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
     id: dot.id, name: dot.name, provider: dot.provider, closed: Boolean(dot.closed), status: status(dot),
   });
   const read = db.prepare('SELECT * FROM dots WHERE board=? AND id=?');
+  const boardDots = db.prepare('SELECT * FROM dots WHERE board=? ORDER BY created,id');
   const ensure = db.prepare('INSERT OR IGNORE INTO dots(board,id,name,provider,created) VALUES(?,?,?,?,?)');
   const add = db.prepare(`INSERT INTO talk(board,dot,id,client_id,role,text,created,status,attachments,dispatch,team_plan,reply_to)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -64,6 +67,14 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
     return db.prepare('SELECT ' + essentials + ', reply_to FROM talk WHERE board=? AND dot=? ORDER BY seq DESC LIMIT 150')
       .all(dot.board, dot.id).reverse();
   }
+
+  const recentPeerTurns = db.prepare(`SELECT ${essentials} FROM talk WHERE board=? AND dot=? AND
+    (role='assistant' OR (role='user' AND status='seen')) ORDER BY COALESCE(reply_to,seq) DESC, seq DESC LIMIT 12`);
+  const dotContext = createDotContext(db, (board, dot) => recentPeerTurns.all(board, dot).reverse().map(row => {
+    const { role, text, attachments } = transcript(row);
+    return { author: role === 'user' ? 'Owner' : 'Dot', text: withoutTaskAcknowledgment(text).slice(0, 900),
+      ...(attachments.length > 0 && { files: attachments.map(file => file.name).filter(Boolean).slice(0, 8) }) };
+  }));
 
   function providerContext(dot, next) {
     // A reply can be saved after later messages enter the queue. Order provider context by turns.
@@ -99,21 +110,39 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
     active.set(key(dot), controller);
     db.prepare("UPDATE talk SET dispatch='active' WHERE id=?").run(next.id);
     try {
-      const { context, dialogue } = providerContext(dot, next);
-      const provider = persona[dot.provider];
-      const options = { model: dot.model, effort: dot.effort, accountId: dot.account || undefined };
-      const { signal } = controller;
-      const explicit = dot.id === 'primary' && teamGoal(next.text);
-      const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
-        : dot.id === 'primary' ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue)) : {};
-      const answer = decision.objective ? await teams.run({
-        board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers, choices: decision.choices,
-        rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort, rootModel: dot.model,
-        context, signal,
-      }) : decision.reply ?? await ask(provider, context, signal, options);
+      const dots = boardDots.all(dot.board).map(publicDot);
+      const peer = dotContext.prepare(dot, next.text, dots);
+      let answer = peer.answer;
+      let seenNotes = [];
+      if (answer === undefined) {
+        const { context, dialogue } = providerContext(dot, next);
+        const provider = persona[dot.provider];
+        const options = { model: dot.model, effort: dot.effort, accountId: dot.account || undefined };
+        const { signal } = controller;
+        const notes = dotContext.pending(dot);
+        const explicit = dot.id === 'primary' && teamGoal(next.text);
+        const decision = explicit ? { objective: explicit, supplied: JSON.parse(next.team_plan || 'null') }
+          : dot.id === 'primary' && !peer.reference
+            ? await teams.decide(provider, dialogue || context, signal, options, Boolean(dialogue || notes.length)) : {};
+        if (decision.objective) {
+          answer = await teams.run({
+            board: dot.board, objective: decision.objective, supplied: decision.supplied, totalWorkers: decision.totalWorkers,
+            choices: decision.choices, rootProvider: provider, rootAccount: options.accountId, rootEffort: dot.effort,
+            rootModel: dot.model, context, signal,
+          });
+        } else if (decision.reply !== undefined) {
+          answer = decision.reply;
+        } else {
+          const input = peer.reference || notes.length ? dotContext.attach(context, peer.reference, notes, dots) : context;
+          answer = await ask(provider, input, signal, options);
+          seenNotes = notes;
+        }
+      }
       if (closed || controller.signal.aborted) throw Error('Turn stopped.');
       db.exec('BEGIN');
       try {
+        if (peer.note) dotContext.deliver(dot, next.id, peer.note);
+        dotContext.markSeen(dot, seenNotes);
         completed.run('seen', '', next.id);
         add.run(dot.board, dot.id, randomUUID(), null, 'assistant', answer, Date.now(), 'delivered', '[]', 'done', null, next.seq);
         db.exec('COMMIT');
@@ -205,7 +234,7 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
 
     async dots(board, id, action, body) {
       dotFor(board, 'primary');
-      if (!id && !action) return { dots: db.prepare('SELECT * FROM dots WHERE board=? ORDER BY created,id').all(board).map(publicDot), editable: true };
+      if (!id && !action) return { dots: boardDots.all(board).map(publicDot), editable: true };
       if (action === 'create') {
         const provider = body?.provider || settings().prefer;
         if (!Object.hasOwn(persona, provider)) throw requestError(400, 'Choose ChatGPT or Claude.');

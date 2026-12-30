@@ -179,7 +179,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   const emptyTitle = element('h2', 'talk-empty-title', 'Talk to ' + rootName);
   const emptyCopy = element('p', 'talk-empty-copy');
   const prompts = element('div', 'talk-prompts');
-  for (const prompt of ['Catch me up on this board', 'What are the agents working on?']) {
+  for (const prompt of ['Catch me up on this board', 'What are the agents working on?', ...(openRootWithContext ? ['List Dots'] : [])]) {
     const suggestion = button(prompt, null, 'talk-suggestion');
     listen(suggestion, 'click', () => addToDraft(prompt));
     prompts.append(suggestion);

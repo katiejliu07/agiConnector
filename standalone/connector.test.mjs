@@ -333,6 +333,80 @@ test('Board browser session, attachments, and Dot routes use the same local acco
   assert.equal((await call(dots + '/' + fork.id)).messages.length, 2);
 });
 
+test('Dots look up peers and deliver notes without merging Board conversations', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-dot-context-'));
+  const calls = [];
+  const providers = {
+    accounts: async () => ({ chatgpt: { state: 'connected' }, claude: { state: 'connected' } }),
+    async chat(provider, messages, signal, options) {
+      calls.push({ provider, text: messages.at(-1).content, routing: Boolean(options.instructions) });
+      return options.instructions?.includes('return only null') ? 'null' : 'Reply from ' + provider;
+    },
+  };
+  const { server, origin, sessionToken } = await startConnector({ port: 0, state, providers });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(state, { recursive: true, force: true });
+  });
+  const path = '/board/api/dots/peer-board';
+  async function call(path, data) {
+    const response = await fetch(origin + path, {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: { 'X-Connector-Session': sessionToken, 'Content-Type': 'application/json' },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  }
+  async function talk(dot, text, client = randomUUID()) {
+    const { message } = await call(dot + '/messages', { client_id: client, text });
+    for (let i = 0; i < 80; i++) {
+      const { messages } = await call(dot);
+      const owner = messages.findIndex(row => row.id === message.id);
+      if (messages[owner]?.status === 'seen' && messages[owner + 1]?.role === 'assistant') return messages[owner + 1].text;
+      await delay(20);
+    }
+    assert.fail('Dot did not reply: ' + text);
+  }
+  const main = path + '/primary';
+  const peer = path + '/' + (await call(path + '/create', { name: 'Research Dot', provider: 'claude' })).id;
+  const other = '/board/api/dots/other-board/primary';
+  assert.match(await talk(main, 'List Dots'), /Research Dot/);
+  await talk(main, 'Main milestone is copper.');
+  await talk(peer, 'My ordinary thread.');
+  assert.equal(calls.at(-1).text, 'My ordinary thread.');
+
+  await talk(peer, 'Use the main context to summarize the milestone.');
+  assert.equal(calls.at(-1).provider, 'claude');
+  assert.match(calls.at(-1).text, /Main milestone is copper/);
+  await talk(main, 'What is Research Dot working on?');
+  assert.match(calls.at(-1).text, /My ordinary thread/);
+  assert(!JSON.stringify((await call(peer)).messages).includes('Main milestone is copper.'));
+  assert.match(await talk(other, 'What is Research Dot working on?'), /couldn’t find/);
+  assert.match(await talk(other, 'Tell Research Dot: This belongs to another project.'), /couldn’t find/);
+
+  const noteClient = randomUUID();
+  const beforeNotes = calls.length;
+  const beforeThread = (await call(peer)).messages.length;
+  const note = 'Tell Research Dot: Check the document title.';
+  assert.match(await talk(main, note, noteClient), /left a note for Research Dot/);
+  assert.equal(await talk(main, note, noteClient), 'I left a note for Research Dot. It’ll be available on that Dot’s next turn.');
+  assert.equal(calls.length, beforeNotes);
+  assert.equal((await call(peer)).messages.length, beforeThread);
+  assert.match(await talk(other, 'Read my Dot notes'), /empty/);
+  await talk(peer, 'Continue the research.');
+  assert.equal(calls.at(-1).provider, 'claude');
+  assert.equal(calls.at(-1).text.split('Check the document title.').length, 2);
+  assert.match(await talk(peer, 'Reply to the main Dot: Title checked.'), /left a note for Dot/);
+  assert.match(await talk(main, 'Read my Dot notes'), /Reply from Research Dot:\nTitle checked/);
+  await talk(main, 'What is the latest update?');
+  assert.equal(calls.at(-1).routing, false);
+  assert.match(calls.at(-1).text, /Title checked/);
+  await talk(main, 'Share the main context with Research Dot');
+  await talk(peer, 'What milestone was shared?');
+  assert.match(calls.at(-1).text, /Main milestone is copper/);
+});
+
 test('named accounts stay isolated and Root runs linked worker assignments in parallel', async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-team-'));
   const calls = [];
