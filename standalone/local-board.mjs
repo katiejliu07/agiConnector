@@ -182,8 +182,12 @@ export function createLocalBoard({ state, accountStore, ask, json, readJson }) {
     }
     const roster = route && new RegExp('^/boards/(' + boardPattern + ')$').exec(route);
     if (roster && !write) return send({ runs: teams.roster(roster[1]) });
-    const worker = route && /^\/boards\/([\w-]{1,80})\/runs\/([a-f0-9]{12})\/workers\/(w[1-9]\d*)(?:\/(settings))?$/.exec(route);
+    const worker = route && /^\/boards\/([\w-]{1,80})\/runs\/([a-f0-9]{12})\/workers\/(w[1-9]\d*)(?:\/(settings|prompts))?$/.exec(route);
     if (worker) {
+      if (worker[4] === 'prompts') {
+        requiredMethod('GET');
+        return send(teams.prompts(worker[1], worker[2], worker[3]));
+      }
       const data = write ? await payload() : undefined;
       if (write && (!worker[4] || !data?.operation)) throw requestError(400, 'Choose a worker operation.');
       return send({ worker: teams.worker(worker[1], worker[2], worker[3], data?.operation) });

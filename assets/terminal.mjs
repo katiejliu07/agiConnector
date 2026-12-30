@@ -43,7 +43,7 @@ const assignments = new Map();
 
 function showTerminalMode(mode) {
   terminalMode = mode;
-  const agents = !driver && (mode === 'agents' || (!mode && team.hasTeam()));
+  const agents = !driver && mode !== 'panes';
   grid.hidden = agents;
   agentView.hidden = !agents;
   agentButton.setAttribute('aria-pressed', String(agents));
@@ -55,7 +55,6 @@ export function setRootContextAction(action) {
 
 agentButton.addEventListener('click', () => {
   showTerminalMode('agents');
-  team.overview();
 });
 function terminalAssignments() {
   if (!boardId || !driver?.assignmentKey) return assignments.get(boardId);

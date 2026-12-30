@@ -567,33 +567,38 @@ test('named accounts stay isolated and Root runs linked worker assignments in pa
   assert.equal((await call(board.replace('team-test', 'other-board'))).runs.length, 0);
   const report = board + '/runs/' + run.id + '/workers/w2';
   await call(report.replace('team-test', 'other-board'), undefined, 404);
+  await call(report.replace('team-test', 'other-board') + '/prompts', undefined, 404);
   await call(report + '/settings', { operation: 'close_worker' }, 409);
+  const terminal = '/superintellegence/api/board-terminal/sessions';
+  const workerChat = { board: 'team-test', run: run.id, worker: 'w2', workerChat: true };
+  const physics = await call(terminal, workerChat);
+  await call(terminal + '/' + physics.session + '/input', { data: 'Explain the units again.\r' });
+  const beforeReply = (await call(report + '/prompts')).prompts;
+  assert.deepEqual(beforeReply, [{ stage: 'Worker assignment', content: calls.find(call => call.prompt.startsWith('Root assigned') && call.accountId === claudeB).prompt }]);
+  assert(!calls.some(call => call.prompt.includes('Explain the units again.')));
   barrier.resolve();
   await until(() => call(talk), value => value.messages.some(row => row.text === 'Root combined the worker reports.'));
   const synthesis = calls.find(call => call.prompt.startsWith('Act as Root. Integrate'));
   assert.equal(synthesis.accountId, root);
   assert.equal(synthesis.directory, join(state, 'profiles', root));
   assert.match(synthesis.prompt, /Codex worker report/);
-  const terminal = '/superintellegence/api/board-terminal/sessions';
   const connection = await call(terminal, { board: 'team-test', run: run.id, worker: 'w2' });
   assert.equal(connection.readOnly, true);
   const output = await fetch(origin + terminal + '/' + connection.session + '/output', { headers: { 'X-Connector-Session': sessionToken } });
   assert.match(await output.text(), /Claude worker report/);
-  const workerChat = { board: 'team-test', run: run.id, worker: 'w2', workerChat: true };
-  const [physics, pipeline] = await Promise.all([call(terminal, workerChat), call(terminal, { ...workerChat, worker: 'w1' })]);
+  const pipeline = await call(terminal, { ...workerChat, worker: 'w1' });
   assert.notEqual(physics.session, pipeline.session);
   assert.notEqual(physics.session, connection.session);
   assert.deepEqual(await call(terminal, workerChat), physics);
   await call(terminal, { ...workerChat, board: 'other-board' }, 404);
-  await Promise.all([
-    call(terminal + '/' + physics.session + '/input', { data: 'Explain the units again.\r' }),
-    call(terminal + '/' + pipeline.session + '/input', { data: 'Explain ingestion again.\r' }),
-  ]);
+  await call(terminal + '/' + pipeline.session + '/input', { data: 'Explain ingestion again.\r' });
   const replies = await until(() => calls.filter(call => call.prompt.startsWith('Continue as this Board worker')), rows => rows.length === 2);
   assert.equal(replies.find(call => call.prompt.includes('Explain the units again.')).accountId, claudeB);
   assert.match(replies.find(call => call.accountId === claudeB).prompt, /Review physical units/);
   assert.equal(replies.find(call => call.prompt.includes('Explain ingestion again.')).accountId, root);
   assert.match(replies.find(call => call.accountId === root).prompt, /Review how the dataset is ingested/);
+  assert.deepEqual((await call(report + '/prompts')).prompts, [...beforeReply,
+    { stage: 'Terminal follow-up', content: replies.find(call => call.accountId === claudeB).prompt }]);
   assert.equal((await call(report + '/settings', { operation: 'close_worker' })).worker.closed, true);
 
   const source = Buffer.from('shot,temperature_kelvin\n15,7450\n');
@@ -1005,7 +1010,9 @@ test('stopping a hierarchy cancels a lead’s briefing and its queued descendant
   controller.abort();
   await assert.rejects(run, { name: 'AbortError' });
   assert.equal(asks, 1);
-  assert.deepEqual(teams.roster('stop-tree')[0].workers.map(worker => worker.status), ['stopped', 'stopped']);
+  const [stopped] = teams.roster('stop-tree');
+  assert.deepEqual(stopped.workers.map(worker => worker.status), ['stopped', 'stopped']);
+  assert.deepEqual(teams.prompts('stop-tree', stopped.id, 'w2'), { assignment: 'Review the data.', prompts: [] });
 });
 
 test('larger teams run without a slot cap, retain provider errors, and stop together', { timeout: 15000 }, async t => {

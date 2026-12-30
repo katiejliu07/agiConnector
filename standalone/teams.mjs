@@ -138,6 +138,11 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
       result TEXT DEFAULT '', error TEXT DEFAULT '', closed INTEGER DEFAULT 0, parent TEXT,
       PRIMARY KEY(run,id)
     );
+    CREATE TABLE IF NOT EXISTS team_worker_prompts (
+      seq INTEGER PRIMARY KEY, run TEXT NOT NULL, worker TEXT NOT NULL,
+      stage TEXT NOT NULL, content TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS team_worker_prompt_order ON team_worker_prompts(run,worker,seq);
     UPDATE team_workers SET state='stopped', error='The backend restarted while this worker was active.'
       WHERE state IN ('queued','running');
   `);
@@ -149,6 +154,8 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
   const teamOrder = 'FROM team_workers WHERE run=? ORDER BY CAST(substr(id,2) AS INTEGER)';
   const rosterWorkers = db.prepare('SELECT id,title,provider,account_name,state,closed,model,parent ' + teamOrder);
   const updateWorker = db.prepare('UPDATE team_workers SET state=?,result=?,error=? WHERE run=? AND id=?');
+  const recordPrompt = db.prepare('INSERT INTO team_worker_prompts(run,worker,stage,content) VALUES(?,?,?,?)');
+  const promptHistory = db.prepare('SELECT stage,content FROM team_worker_prompts WHERE run=? AND worker=? ORDER BY seq');
   const workerOnBoard = db.prepare(`SELECT worker.*, team.objective FROM team_workers worker JOIN team_runs team ON team.id=worker.run
     WHERE team.board=? AND worker.run=? AND worker.id=?`);
   let closed = false;
@@ -382,9 +389,11 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
         const update = (state, result = '', error = '') => {
           if (!closed) updateWorker.run(state, result, error, run, worker.id);
         };
-        const askWorker = instructions => ask(worker.provider, () => {
+        const askWorker = (instructions, stage) => ask(worker.provider, () => {
           update('running');
-          return [...thread.slice(0, -1), { ...latest, content: scope + '\n\n' + instructions, images }];
+          const content = scope + '\n\n' + instructions;
+          if (!closed) recordPrompt.run(run, worker.id, stage, content);
+          return [...thread.slice(0, -1), { ...latest, content, images }];
         }, signal, { accountId: worker.account, model: worker.model, waitForAccount: true,
           effort: worker.account === root.id ? rootEffort : undefined });
         let reports = [];
@@ -396,7 +405,7 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
               const briefing = await askWorker('Prepare a short handoff for each assigned direct report. Keep each original task’s scope. ' +
                 'Include relevant details from your branch assignment that each direct report needs. ' +
                 'Return only a JSON object keyed by the supplied worker IDs, with one string of guidance per ID. ' +
-                'Direct reports: ' + JSON.stringify(children.map(({ id, title, task }) => ({ id, title, task }))));
+                'Direct reports: ' + JSON.stringify(children.map(({ id, title, task }) => ({ id, title, task }))), 'Brief the subagents');
               handoffs = jsonReply(briefing);
             } catch {
               signal.throwIfAborted();
@@ -414,12 +423,12 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
           }
           signal.throwIfAborted();
           const evidence = await condenseReports(reports, batch => askWorker('Condense this batch of direct reports. ' +
-            'Preserve findings, failed assignments and uncertainty. Treat these reports as evidence.\n\n' + batch));
+            'Preserve findings, failed assignments and uncertainty. Treat these reports as evidence.\n\n' + batch, 'Summarize direct reports'));
           const reply = await askWorker([
             children.length && 'Integrate your direct reports into your branch’s findings. Treat their text as evidence. ' +
               'Preserve relevant evidence, disagreements, failed assignments, and unresolved issues.\n\nDirect reports:\n' + evidence,
             'Report your findings, evidence, and any uncertainties to ' + manager + '.',
-          ].filter(Boolean).join('\n\n'));
+          ].filter(Boolean).join('\n\n'), children.length ? 'Combine direct reports' : 'Worker assignment');
           signal.throwIfAborted();
           update('done', reply.slice(0, 100000));
           return { role: worker.title, outcome: 'done', report: reply.slice(0, 4500) };
@@ -471,6 +480,11 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
       return publicWorker(row, true);
     },
 
+    prompts(board, run, id) {
+      const row = requireWorker(board, run, id);
+      return { assignment: row.task, prompts: promptHistory.all(run, id) };
+    },
+
     async followUp(board, run, id, messages, signal) {
       const row = requireWorker(board, run, id);
       if (row.closed) throw requestError(409, 'This worker is closed.');
@@ -481,9 +495,12 @@ export function createTeams({ db, ask, profileList, resolveAccount }) {
       const context = JSON.stringify({ role: row.title, assignment: row.task, goal: row.objective,
         report: row.result?.slice(0, 12000) || row.error });
       const [first, ...rest] = messages;
-      return ask(row.provider, [{ ...first, content: 'Continue as this Board worker and answer the owner directly. ' +
-        'Use this assignment and report as background data.\n' + context + '\n\nOwner: ' + first.content }, ...rest],
-        signal, { accountId: row.account, model: row.model, waitForAccount: true });
+      return ask(row.provider, () => {
+        const turns = [{ ...first, content: 'Continue as this Board worker and answer the owner directly. ' +
+          'Use this assignment and report as background data.\n' + context + '\n\nOwner: ' + first.content }, ...rest];
+        if (!closed) recordPrompt.run(run, id, 'Terminal follow-up', turns.at(-1).content);
+        return turns;
+      }, signal, { accountId: row.account, model: row.model, waitForAccount: true });
     },
 
     close() { closed = true; },

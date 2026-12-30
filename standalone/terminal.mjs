@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { access, chmod, mkdir, realpath } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn } from 'node-pty';
 import { requestError } from './providers.mjs';
@@ -172,7 +173,7 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
     let buffer = '';
     let pasting = false;
     let active;
-    const prompt = () => push(session, 'output', '\r\n> ');
+    const prompt = () => { if (!active) push(session, 'output', '\r\n> '); };
     push(session, 'output', '\x1b[?2004h');
     prompt();
     async function send(text) {
@@ -365,9 +366,14 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       const session = { id: randomUUID(), key, streams: new Set(), buffer: '', readOnly: !reply, workerChat: Boolean(reply) };
       const line = value => push(session, 'output', terminalText(value) + '\r\n');
       let previous;
+      let assignment = worker.task;
       let timer;
       function finish(code) { clearInterval(timer); end(session, code); }
       function update(value) {
+        if (value.task !== assignment) {
+          assignment = value.task;
+          line('\nUpdated assignment\n' + assignment);
+        }
         if (value.status === previous) return;
         previous = value.status;
         line('\nStatus: ' + value.status);
@@ -381,10 +387,20 @@ export function createTerminals({ state, resolveAccount, ask, spawnTerminal = sp
       session.process = { kill: () => finish(0) };
       sessions.set(session.id, session);
       known.set(key, session.id);
-      line(worker.title + ' · ' + worker.account + '\n\n' + worker.task);
+      line(worker.title + ' · ' + worker.account + '\n\nAssignment\n' + assignment);
       update(worker);
       if (reply) {
-        const process = messageTerminal(session, reply);
+        const process = messageTerminal(session, async (messages, signal) => {
+          let current = read();
+          const working = value => ['queued', 'running'].includes(value.status);
+          if (working(current)) line('Follow-up queued until the current assignment finishes.');
+          while (working(current)) {
+            await delay(300, undefined, { signal });
+            current = read();
+          }
+          update(current);
+          return reply(messages, signal);
+        });
         session.process = { ...process, kill() { clearInterval(timer); process.kill(); } };
       }
       if (['queued', 'running'].includes(worker.status)) timer = setInterval(() => update(read()), 500).unref();

@@ -138,12 +138,20 @@
     <p id="web-dev-terminal-policy" class="web-dev-terminal-policy" hidden>Website changes go to Live Preview. Lambda Institute owns Design Studio and the Board controls. To publish, use Board or send <code>deploy live preview</code> in Talk.</p>
     <div class="terminal-panes" id="terminal-panes"></div>
     <div class="agent-terminals" id="agent-terminals" hidden>
-      <section class="terminal-pane" hidden>
+      <section class="terminal-pane" aria-label="Agent terminal">
+        <p class="agent-terminal-empty">Choose an agent to open its terminal</p>
         <p class="terminal-session-status" role="status"></p>
       </section>
       <aside class="agent-terminal-overview" aria-label="Agent tree">
+        <label for="terminal-agent-select">Agent terminal</label>
+        <select id="terminal-agent-select"><option value="">Choose an agent</option></select>
+        <button type="button" class="button secondary agent-terminal-prompts" hidden>Sent prompts</button>
         <button type="button" class="button secondary agent-terminal-parent" hidden></button>
       </aside>
+      <dialog class="agent-prompt-dialog" aria-labelledby="agent-prompt-heading">
+        <form method="dialog"><h2 id="agent-prompt-heading">Sent prompts</h2><button type="submit" class="button secondary">Close</button></form>
+        <div class="agent-prompt-list"></div>
+      </dialog>
     </div>
   </section>
 

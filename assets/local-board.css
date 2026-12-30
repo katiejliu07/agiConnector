@@ -40,24 +40,56 @@
   position: absolute;
   inset: calc(var(--dock-inset) + var(--chrome-size) + 12px) var(--dock-inset) var(--dock-inset);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(176px, 18%, 228px);
   grid-template-rows: minmax(0, 1fr);
   gap: 8px;
 }
-.agent-terminals[data-agent-selected] { grid-template-columns: minmax(0, 1fr) clamp(145px, 18%, 228px); }
-.agent-terminals .terminal-pane { border: 1px solid var(--control-line); border-radius: var(--radius-control); }
+.terminal-view .agent-terminals .terminal-pane { border: 1px solid var(--control-line); border-radius: var(--radius-control); }
 .agent-terminals .terminal-session-status { right: 9px; }
+.agent-terminal-empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: 12px;
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+}
 .agent-terminal-overview {
   min-height: 0;
   min-width: 0;
-  width: min(460px, 100%);
   max-height: 100%;
   align-self: start;
-  justify-self: center;
   overflow: auto;
 }
+.agent-terminal-overview label { display: block; margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.agent-terminal-overview select {
+  min-width: 0;
+  width: 100%;
+  padding: 7px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--raised);
+}
 .agent-terminal-overview .agent-minimap { position: static; width: 100%; box-shadow: none; }
-.agent-terminal-parent { width: 100%; margin-bottom: 6px; overflow-wrap: anywhere; }
+.agent-terminal-overview > button { width: 100%; margin-bottom: 6px; overflow-wrap: anywhere; }
+.agent-prompt-dialog { width: min(760px, calc(100% - 24px)); max-height: 84dvh; }
+.agent-prompt-dialog form { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.agent-prompt-dialog h2 { margin: 0; overflow-wrap: anywhere; }
+.agent-prompt-list { margin-top: 14px; }
+.agent-prompt-list h3 { margin: 16px 0 6px; font-size: 13px; }
+.agent-prompt-list pre {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  font: 12px/1.5 var(--font-data);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 @media (min-width: 801px) and (max-width: 1450px) {
   #terminal-layout-picker:has(#open-agent-terminals:not([hidden])) { top: calc(var(--dock-inset) + var(--chrome-size) + 5px); }
   body:not(.isolated-workspace) .terminal-pane[data-top-row] {
@@ -80,14 +112,19 @@
   }
   body:not(.isolated-workspace) .terminal-pane[data-top-row] { --pane-top: calc(var(--dock-inset) + 3 * var(--chrome-size) + 14px); }
   .agent-terminals { top: calc(var(--dock-inset) + 3 * var(--chrome-size) + 14px); }
-  .agent-terminals[data-agent-selected] {
+  .agent-terminals {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) minmax(0, max-content);
   }
-  .agent-terminals[data-agent-selected] .agent-terminal-overview {
-    width: min(220px, 55vw, 34dvh);
-    justify-self: end;
+  .agent-terminal-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38%);
+    gap: 4px 8px;
+    min-height: 76px;
+    max-height: 26dvh;
   }
+  .agent-terminal-overview > :not(.agent-minimap) { grid-column: 1; margin-bottom: 0; }
+  .agent-terminal-overview .agent-minimap { grid-area: 1 / 2 / span 4; }
 }
 @media (max-width: 420px) {
   #terminal-layout-picker > .secondary { padding-inline: 4px; font-size: 11px; }
