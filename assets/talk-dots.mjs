@@ -453,5 +453,5 @@ export function createDotManager(root, select, report, { singleDot = false, tran
     paint();
   }
 
-  return { setBoard, setActive, setPrimaryStatus, close() { clearInterval(timer); load?.abort(); sidebar.remove(); dialog.remove(); providerDialog.remove(); } };
+  return { setBoard, setActive, setPrimaryStatus, refresh, close() { clearInterval(timer); load?.abort(); sidebar.remove(); dialog.remove(); providerDialog.remove(); } };
 }

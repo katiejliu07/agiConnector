@@ -196,6 +196,15 @@ const talk = route.catalogue ? null : initTalk({
     voiceEnabled: false,
   }),
 });
+if (!isolatedMode) {
+  const rootWithContext = $('root-with-context');
+  rootWithContext.hidden = false;
+  rootWithContext.addEventListener('click', async () => {
+    rootWithContext.disabled = true;
+    try { await talk.continueInTerminal(); }
+    finally { rootWithContext.disabled = false; }
+  });
+}
 
 const canCloseDashboardAgent = item => !isolatedMode && canCloseAgent(item, closeable) && !closing.has(item.id);
 const canEditShared = () => ['owner', 'admin', 'developer'].includes(sharedStatus?.role);

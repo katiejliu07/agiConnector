@@ -11,9 +11,6 @@ const terminal = document.getElementById('terminal-view');
 const devices = document.getElementById('devices-view');
 const devicesButton = document.getElementById('open-devices');
 const grid = document.getElementById('terminal-panes');
-const contextDialog = document.getElementById('terminal-context-dialog');
-const contextDraft = document.getElementById('terminal-context-draft');
-const contextStatus = document.getElementById('terminal-context-status');
 const layouts = {
   single: [1, 1, 'Full screen'], columns: [2, 1, 'Left / right'], rows: [1, 2, 'Top / bottom'],
   three: [3, 1, 'Three columns'], four: [2, 2, 'Four panes'], six: [3, 2, 'Six panes']
@@ -69,7 +66,6 @@ export function setTerminalBoard(board, key, frame, canClose) {
     return;
   }
   const changed = boardId !== key;
-  if (changed && contextDialog.open) contextDialog.close();
   const agents = new Set(board.items.filter(isAgent).map(item => item.id));
   boardItems = board.items;
   boardModel = board;
@@ -99,11 +95,11 @@ function terminalPane(row, column, index) {
   const connection = terminalConnection(pane, status, driver ? { transport: driver.forPane(index), idle: 'Driver terminal' } : {});
   const map = agentMinimap(pane, choose);
 
-  function choose(key, remember = true, savedSettings = false) {
+  function choose(key, remember = true, savedSettings = false, context) {
     const agent = boardItems.find(item => item.id === key && isAgent(item));
-    if (remember && agent) rememberAssignment(index, { id: agent.id, savedSettings });
+    if (remember && agent) rememberAssignment(index, { id: agent.id, savedSettings, withContext: Boolean(context) });
     map.selection(agent?.id);
-    if (agent) return connection.open(boardId, agent, remember, savedSettings);
+    if (agent) return connection.open(boardId, agent, remember, savedSettings, context);
     return driver ? connection.closeRemote() : connection.clear();
   }
   function openDriver(mode, name, reference, paste) {
@@ -120,7 +116,7 @@ function terminalPane(row, column, index) {
       const assigned = terminalAssignments()?.[index];
       if (driverModes.has(assigned?.mode)) openDriver(assigned.mode, assigned.name);
       else if (!assigned && !driver && index === 0 && !terminal.hidden) openDriver('shell', 'Local shell');
-      else choose(assigned?.id, false, assigned?.savedSettings);
+      else choose(assigned?.id, false, assigned?.savedSettings, assigned?.withContext);
     },
     dispose: () => driver ? connection.closeRemote() : connection.clear()
   };
@@ -143,10 +139,10 @@ export function hasTerminalSelection() {
   return Boolean(terminalAssignments()?.[0]);
 }
 
-export function showAgentTerminal(agentId, savedSettings = false) {
+export function showAgentTerminal(agentId, savedSettings = false, context) {
   const tab = tabs.find(tab => tab.getAttribute('aria-controls') === 'terminal-view');
   if (tab && tab.getAttribute('aria-selected') !== 'true') openView(tab, agentId);
-  return panes[0]?.choose(agentId, true, savedSettings);
+  return panes[0]?.choose(agentId, true, savedSettings, context);
 }
 
 export function showRootTerminalWithContext(conversation) {
@@ -165,31 +161,16 @@ export function showRootTerminalWithContext(conversation) {
     const lines = [excerpt, files.length && 'Attachments: ' + files.join(', ')].filter(Boolean).join('\n');
     return author + ':\n' + lines.split('\n').map(line => '> ' + line).join('\n');
   });
-  // Keep copied context as plain text. A visible transcript can contain terminal control codes.
-  contextDraft.value = [`Board: ${boardModel.name}`, 'Dashboard agents\n' + roster.join('\n'),
-    `Recent Talk with ${conversation.name}\n\n` + (messages.join('\n\n') || 'No messages yet.')]
+  const agentsText = roster.join('\n');
+  const talkText = messages.join('\n\n') || 'No messages yet.';
+  // Keep the newest messages within the CLI's command-line size budget.
+  const context = [`Board: ${boardModel.name}`, 'Dashboard agents\n' +
+    (agentsText.length <= 3000 ? agentsText : agentsText.slice(0, 3000) + '\n[More agents on the Dashboard]'),
+    `Recent Talk with ${conversation.name}\n\n` +
+    (talkText.length <= 9500 ? talkText : '[Earlier text omitted]\n' + talkText.slice(-9500))]
     .join('\n\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ' ');
-  contextStatus.textContent = '';
-  void showAgentTerminal(rootAgentId);
-  contextDialog.showModal();
+  return showAgentTerminal(rootAgentId, false, context);
 }
-
-document.getElementById('terminal-context-copy').addEventListener('click', async () => {
-  const draft = contextDraft.value;
-  try {
-    await navigator.clipboard.writeText(draft);
-    if (contextDialog.open && draft === contextDraft.value) contextStatus.textContent = 'Context copied.';
-  } catch {
-    if (!contextDialog.open || draft !== contextDraft.value) return;
-    contextDraft.focus();
-    contextDraft.select();
-    contextStatus.textContent = 'Use your copy shortcut to copy the selected text.';
-  }
-});
-
-contextDialog.addEventListener('close', () => {
-  if (!contextDialog.open) contextDraft.value = '';
-});
 
 function layoutIcon(columns, rows) {
   let dividers = rows === 2 ? 'M3 12h18' : '';

@@ -228,21 +228,8 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
   if (voiceButton) composeActions.append(voiceButton);
   const handoff = openRootWithContext && button('Continue in Root terminal', 'terminal', 'talk-icon-button');
   if (handoff) {
-    handoff.setAttribute('aria-haspopup', 'dialog');
     composeActions.append(handoff);
-    listen(handoff, 'click', () => {
-      const owner = state;
-      if (!owner || owner.id !== boardId()) return;
-      const messages = messagesFor(owner)
-        .filter(message => !message.local && ['user', 'assistant'].includes(message.role))
-        .slice(-12)
-        .map(message => ({
-          author: message.role === 'user' ? 'You' : owner.name,
-          text: visibleMessageText(message),
-          files: (message.attachments || []).map(file => file.name).filter(Boolean),
-        }));
-      openRootWithContext({ boardId: owner.id, name: owner.name, messages });
-    });
+    listen(handoff, 'click', () => { void continueInTerminal(); });
   }
   composeActions.append(workToggle, accountUsage.strip, stop, send);
   controls.append(attach, picker, help, composeActions, accountUsage.details);
@@ -435,8 +422,8 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     if (isActive()) timer = setTimeout(() => { void refresh(); }, delay);
   }
 
-  async function refresh() {
-    if (!isActive()) return;
+  async function refresh({ allowHidden = false } = {}) {
+    if (!isActive() && (!allowHidden || !state || disposed)) return;
     if (request) return request.job;
     clearTimeout(timer);
     const owner = state;
@@ -485,6 +472,29 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
       }
     })();
     return current.job;
+  }
+
+  async function continueInTerminal() {
+    const id = boardId();
+    if (!id || !openRootWithContext) return;
+    if (!state) await dots.refresh();
+    const owner = state;
+    if (!owner || owner.id !== id || boardId() !== id) return;
+    await refresh({ allowHidden: true });
+    if (state !== owner || boardId() !== id || disposed) return;
+    if (!owner.fetched || owner.connection) {
+      report('Could not load Talk context. Try opening Root again.');
+      return;
+    }
+    const messages = messagesFor(owner)
+      .filter(message => !message.local && ['user', 'assistant'].includes(message.role))
+      .slice(-12)
+      .map(message => ({
+        author: message.role === 'user' ? 'You' : owner.name,
+        text: visibleMessageText(message),
+        files: (message.attachments || []).map(file => file.name).filter(Boolean),
+      }));
+    return openRootWithContext({ boardId: id, name: owner.name, messages });
   }
 
   async function sendPending(owner) {
@@ -1368,7 +1378,7 @@ export function initTalk({ boardId, onError, workflow = () => '', publishPreview
     renderMessages();
   }
   return {
-    setBoard, refresh,
+    setBoard, refresh, continueInTerminal,
     dispose() {
       disposed = true;
       pause();

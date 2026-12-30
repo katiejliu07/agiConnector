@@ -750,6 +750,55 @@ test('Claude Terminal keeps a multiline paste together until Enter', async t => 
   assert.deepEqual(sent, [{ provider: 'claude', text: 'first line\nsecond line', account: 'claude-profile' }]);
 });
 
+test('Root opens with Board context once and preserves the regular terminal', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'agiconnector-terminal-context-'));
+  const launches = [];
+  const requests = [];
+  const terminal = createTerminals({
+    state,
+    resolveAccount: async () => ({ id: 'test-profile' }),
+    async ask(provider, messages) { requests.push(messages); return 'Reply'; },
+    spawnTerminal(command, args) {
+      const launch = { args, stopped: false };
+      launches.push(launch);
+      return { onData() {}, onExit() {}, kill() { launch.stopped = true; } };
+    },
+  });
+  t.after(async () => {
+    terminal.close();
+    await rm(state, { recursive: true, force: true });
+  });
+  const root = { board: 'context-board', agent: 'root-agent', provider: 'codex' };
+  const resume = { ...root, contextSession: true };
+  const boardContext = 'Board context\n> Quotes " and shell characters $(); --test are plain text.';
+  const regular = await terminal.start(root);
+  const first = { ...resume, boardContext };
+  const [contextual, duplicate] = await Promise.all([terminal.start(first), terminal.start(first)]);
+  assert.deepEqual(contextual, duplicate);
+  assert.deepEqual(await terminal.start(resume), contextual);
+  assert.equal(launches.length, 2);
+  assert.equal(launches[1].args.at(-2), '--');
+  assert(launches[1].args.at(-1).endsWith(boardContext));
+  const updated = await terminal.start({ ...first, boardContext: boardContext + '\nNew team' });
+  assert.notEqual(updated.session, contextual.session);
+  assert(launches[1].stopped);
+  assert(!launches[0].stopped);
+  assert.deepEqual(await terminal.start(root), regular);
+  await assert.rejects(terminal.start({ ...first, mode: 'shell' }), { status: 400 });
+  await assert.rejects(terminal.start({ ...resume, board: 'other-board' }), { status: 409 });
+
+  const claude = await terminal.start(first, { provider: 'claude' });
+  assert.equal(requests.length, 0);
+  const enter = data => terminal.handle({ method: 'POST' }, null, claude.session, 'input', { data });
+  enter('My next question\r');
+  await Promise.resolve();
+  enter('A follow-up question\r');
+  await Promise.resolve();
+  assert(requests[0].at(-1).content.endsWith(boardContext + '\n\nNew request:\nMy next question'));
+  assert.equal(requests[1].at(-1).content, 'A follow-up question');
+  assert.equal(requests[1][0].content, requests[0][0].content);
+});
+
 test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile for each Board', async t => {
   const state = await mkdtemp(join(tmpdir(), 'agiconnector-claude-code-'));
   const saved = { AGICONNECTOR_CLAUDE_BIN: process.env.AGICONNECTOR_CLAUDE_BIN,
@@ -833,13 +882,18 @@ test('Claude Code sign-in, status, Terminal and sign-out use an isolated profile
   assert.notEqual(otherProfile, profile);
   await writeFile(join(otherProfile, 'test-signed-in'), '');
 
+  await terminal.start({ ...spec, contextSession: true, boardContext: 'Recent Talk and team roster' }, settings);
+  assert.deepEqual(launches[3].args.slice(0, -1), ['--model=sonnet', '--']);
+  assert(launches[3].args.at(-1).endsWith('Recent Talk and team roster'));
+  assert.equal(launches[3].options.env.CLAUDE_CONFIG_DIR, profile);
+
   assert.deepEqual(await terminal.disconnectClaudeCode(spec.board), { state: 'disconnected' });
-  assert.deepEqual(stopped, launches.slice(0, 2));
+  assert.deepEqual(stopped, [launches[0], launches[1], launches[3]]);
   assert.deepEqual(await terminal.claudeCodeStatus('MY-BOARD'), { state: 'connected' });
   assert.equal(await readFile(join(machineProfile, 'test-signed-in'), 'utf8'), 'machine login');
 
   await writeFile(stub, 'console.log(JSON.stringify({ loggedIn: true }));');
   assert.deepEqual(await terminal.claudeCodeStatus('another-board'), { state: 'unsupported' });
   await assert.rejects(terminal.start({ ...loginSpec, board: 'another-board' }), { status: 422 });
-  assert.equal(launches.length, 3);
+  assert.equal(launches.length, 4);
 });

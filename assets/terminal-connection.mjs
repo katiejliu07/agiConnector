@@ -104,7 +104,7 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
   async function connect(key, name, path, data, focus, recover = false, compose = false, loginSession, paste) {
     const sessionService = (loginSession || (compose && service === endpoint)) ? nativeEndpoint : service;
     const sessionRequest = transport?.request || ((path, data, signal) => terminalRequest(path, data, signal, sessionService));
-    if (active?.key === key && active.connected && !data?.launchWithSettings) {
+    if (active?.key === key && active.connected && !data?.launchWithSettings && !data?.boardContext) {
       if (focus) (compose && !active.readOnly ? composer : active.terminal)?.focus();
       return;
     }
@@ -255,8 +255,9 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
         if (recover) {
           status.textContent = name + ' · Reopening terminal…';
           const restoreFocus = mount.contains(document.activeElement) || Boolean(editable && composer.element.contains(document.activeElement));
+          const resume = data?.contextSession ? { ...data, boardContext: undefined } : data;
           state.pendingReconnect = setTimeout(() => {
-            if (!signal.aborted) connect(key, name, path, data, restoreFocus, recover, compose);
+            if (!signal.aborted) connect(key, name, path, resume, restoreFocus, recover, compose);
           }, 700);
         } else {
           state.ended = true;
@@ -274,8 +275,8 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
     }
   }
 
-  function open(board, agent, focus = false, savedSettings = false) {
-    const name = agent.title || 'Agent';
+  function open(board, agent, focus = false, savedSettings = false, context) {
+    const name = (agent.title || 'Agent') + (context ? ' · Board context' : '');
     if (board === 'agent-tree-preview') {
       clear();
       status.textContent = name + ' · Preview';
@@ -295,9 +296,11 @@ export function terminalConnection(pane, status, { idle = 'Select an agent in th
       '/workers/' + encodeURIComponent(worker) + '/settings',
       { data: { operation: 'worker_speed', speed } }
     ) : null;
-    const mode = savedSettings ? ':saved-settings' : '';
+    const mode = context ? ':board-context' : savedSettings ? ':saved-settings' : '';
     const data = { board, agent: agent.id, provider, ...reference };
     if (savedSettings) data.launchWithSettings = true;
+    if (context) data.contextSession = true;
+    if (typeof context === 'string') data.boardContext = context;
     return connect(board + ':' + agent.id + ':' + provider + mode, name, '/sessions', data, focus, true,
       provider === 'claude-code' ? false : { provider, changeSpeed });
   }
