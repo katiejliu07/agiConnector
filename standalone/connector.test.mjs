@@ -339,7 +339,9 @@ test('Dots look up peers and deliver notes without merging Board conversations',
   const providers = {
     accounts: async () => ({ chatgpt: { state: 'connected' }, claude: { state: 'connected' } }),
     async chat(provider, messages, signal, options) {
-      calls.push({ provider, text: messages.at(-1).content, routing: Boolean(options.instructions) });
+      calls.push({ provider, text: messages.at(-1).content, routing: Boolean(options.instructions),
+        instructions: options.instructions, messageCount: messages.length });
+      if (messages.at(-1).content.endsWith('What is Research Dot working on?')) return 'Research Dot is discussing a CSV import of heron-orders.';
       return options.instructions?.includes('return only null') ? 'null' : 'Reply from ' + provider;
     },
   };
@@ -372,16 +374,24 @@ test('Dots look up peers and deliver notes without merging Board conversations',
   const peer = path + '/' + (await call(path + '/create', { name: 'Research Dot', provider: 'claude' })).id;
   const other = '/board/api/dots/other-board/primary';
   assert.match(await talk(main, 'List Dots'), /Research Dot/);
-  await talk(main, 'Main milestone is copper.');
-  await talk(peer, 'My ordinary thread.');
-  assert.equal(calls.at(-1).text, 'My ordinary thread.');
+  await talk(main, 'Project codename is Osprey-7d9a. We are migrating the billing database.');
+  await talk(peer, 'My ordinary thread is about a heron-orders CSV import.');
+  assert.equal(calls.at(-1).text, 'My ordinary thread is about a heron-orders CSV import.');
 
-  await talk(peer, 'Use the main context to summarize the milestone.');
-  assert.equal(calls.at(-1).provider, 'claude');
-  assert.match(calls.at(-1).text, /Main milestone is copper/);
   await talk(main, 'What is Research Dot working on?');
   assert.match(calls.at(-1).text, /My ordinary thread/);
-  assert(!JSON.stringify((await call(peer)).messages).includes('Main milestone is copper.'));
+  // Enough later Dot coordination to push the owner’s project brief outside a 12-message window.
+  for (let i = 0; i < 6; i++) await talk(main, 'List Dots');
+  await talk(peer, 'Use the main context to summarize the project.');
+  const summary = calls.at(-1);
+  assert.equal(summary.provider, 'claude');
+  assert.equal(summary.messageCount, 1);
+  assert.match(summary.instructions, /owner’s project messages as the primary source/);
+  assert.match(summary.text, /"source":"main Dot conversation".*"ownerProjectMessages".*Osprey-7d9a.*migrating the billing database/s);
+  assert.doesNotMatch(summary.text, /heron-orders|dotCoordination/);
+  assert(!JSON.stringify((await call(peer)).messages).includes('Osprey-7d9a'));
+  await talk(peer, 'Use the main context to tell me the project codename.');
+  assert.match(calls.at(-1).text, /Osprey-7d9a/);
   assert.match(await talk(other, 'What is Research Dot working on?'), /couldn’t find/);
   assert.match(await talk(other, 'Tell Research Dot: This belongs to another project.'), /couldn’t find/);
 
@@ -402,9 +412,10 @@ test('Dots look up peers and deliver notes without merging Board conversations',
   await talk(main, 'What is the latest update?');
   assert.equal(calls.at(-1).routing, false);
   assert.match(calls.at(-1).text, /Title checked/);
+  await talk(main, 'The billing migration is still on schedule.');
   await talk(main, 'Share the main context with Research Dot');
   await talk(peer, 'What milestone was shared?');
-  assert.match(calls.at(-1).text, /Main milestone is copper/);
+  assert.match(calls.at(-1).text, /billing migration is still on schedule/);
 });
 
 test('named accounts stay isolated and Root runs linked worker assignments in parallel', async t => {

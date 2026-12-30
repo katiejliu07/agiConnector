@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { profileModels } from '../assets/local-models.mjs';
 import { withoutTaskAcknowledgment } from '../assets/task-acknowledgment.mjs';
-import { createDotContext } from './dot-context.mjs';
+import { createDotContext, mainContextInstructions } from './dot-context.mjs';
 import { requestError } from './providers.mjs';
 import { teamGoal } from './teams.mjs';
 
@@ -68,13 +68,19 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
       .all(dot.board, dot.id).reverse();
   }
 
-  const recentPeerTurns = db.prepare(`SELECT ${essentials} FROM talk WHERE board=? AND dot=? AND
-    (role='assistant' OR (role='user' AND status='seen')) ORDER BY COALESCE(reply_to,seq) DESC, seq DESC LIMIT 12`);
-  const dotContext = createDotContext(db, (board, dot) => recentPeerTurns.all(board, dot).reverse().map(row => {
-    const { role, text, attachments } = transcript(row);
-    return { author: role === 'user' ? 'Owner' : 'Dot', text: withoutTaskAcknowledgment(text).slice(0, 900),
-      ...(attachments.length > 0 && { files: attachments.map(file => file.name).filter(Boolean).slice(0, 8) }) };
-  }));
+  const recentPeerTurns = db.prepare(`SELECT ${essentials}, reply_to FROM talk WHERE board=? AND dot=? AND
+    (role='assistant' OR (role='user' AND status='seen')) ORDER BY COALESCE(reply_to,seq) DESC, seq DESC LIMIT ?`);
+  const dotContext = createDotContext(db, (board, dot, limit = 12) => {
+    let lastOwnerTurn;
+    return recentPeerTurns.all(board, dot, limit).reverse().map(row => {
+      const { role, text, attachments } = transcript(row);
+      if (role === 'user') lastOwnerTurn = row.seq;
+      // Older transcripts can predate explicit reply links.
+      const turn = row.reply_to ?? lastOwnerTurn ?? row.seq;
+      return { turn, author: role === 'user' ? 'Owner' : 'Dot', text: withoutTaskAcknowledgment(text).slice(0, 900),
+        ...(attachments.length > 0 && { files: attachments.map(file => file.name).filter(Boolean).slice(0, 8) }) };
+    });
+  });
 
   function providerContext(dot, next) {
     // A reply can be saved after later messages enter the queue. Order provider context by turns.
@@ -133,8 +139,10 @@ export function createTalk({ db, profiles, ask, files, settings, teams }) {
         } else if (decision.reply !== undefined) {
           answer = decision.reply;
         } else {
-          const input = peer.reference || notes.length ? dotContext.attach(context, peer.reference, notes, dots) : context;
-          answer = await ask(provider, input, signal, options);
+          const sourceThread = peer.overview ? context.slice(-1) : context;
+          const input = peer.reference || notes.length
+            ? dotContext.attach(sourceThread, peer.reference, notes, dots) : sourceThread;
+          answer = await ask(provider, input, signal, peer.main ? { ...options, instructions: mainContextInstructions } : options);
           seenNotes = notes;
         }
       }
